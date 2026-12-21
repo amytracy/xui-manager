@@ -18,6 +18,7 @@ interface PanelApi {
     suspend fun listClients(): List<PanelClient>
     suspend fun onlineEmails(): Set<String>
     suspend fun addClient(client: NewClient)
+    suspend fun bulkAttach(emails: List<String>, inboundIds: Set<Int>): Unit = unsupported()
 
     /** [email] is the client's current email; [changes] may rename it. */
     suspend fun updateClient(email: String, changes: ClientChanges)
@@ -30,6 +31,9 @@ interface PanelApi {
 
     /** The inbound as stored, with settings, streamSettings and sniffing as nested objects. */
     suspend fun getInbound(id: Int): JsonObject
+
+    /** V3 stores client UUIDs separately. Older panels embed them in the inbound. */
+    suspend fun vlessClient(email: String): JsonObject? = null
 
     /**
      * Saves [inbound] (in the shape [getInbound] returns). Clients are kept as stored: v3 ignores them here and v2

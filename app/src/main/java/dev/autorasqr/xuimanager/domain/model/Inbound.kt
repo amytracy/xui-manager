@@ -62,6 +62,10 @@ data class InboundItem(
 
 data class RealityView(val sni: String, val target: String, val fingerprint: String)
 
+data class TlsHost(val nodeId: Int?, val serverId: Long, val name: String, val address: String)
+
+data class SelfStealHost(val nodeId: Int?, val serverId: Long, val name: String, val domain: String)
+
 data class InboundsSnapshot(
     val items: List<InboundItem>,
     /** The panel can probe Reality targets from the server (3x-ui v3). */
@@ -71,12 +75,14 @@ data class InboundsSnapshot(
     val selfStealPort: Int?,
     /** Nodes of the panel (3x-ui v3); empty without nodes. */
     val nodes: List<NodeChoice> = emptyList(),
+    val tlsHosts: List<TlsHost> = emptyList(),
+    val selfStealHosts: List<SelfStealHost> = emptyList(),
 )
 
 data class SniCheck(val host: String, val usable: Boolean, val latencyMs: Long)
 
 /** [PAGE] replaces only the decoy site's page; Caddy and the inbounds stay as they are. */
-enum class SelfStealAction { INSTALL, PAGE, REMOVE }
+enum class SelfStealAction { INSTALL, PAGE, REMOVE, TLS }
 
 data class SelfStealProgress(
     val action: SelfStealAction,

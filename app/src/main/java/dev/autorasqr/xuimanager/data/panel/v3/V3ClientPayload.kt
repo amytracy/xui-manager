@@ -25,7 +25,7 @@ internal object V3ClientPayload {
         put("uuid", uuid)
         put("password", record.string("password").orEmpty())
         put("auth", record.string("auth").orEmpty())
-        put("flow", record.string("flow").orEmpty())
+        put("flow", changes.flowOverride ?: record.string("flow").orEmpty())
         put("security", record.string("security").orEmpty().ifEmpty { "auto" })
         put("totalGB", changes.totalBytes)
         put("expiryTime", changes.expiryTime)

@@ -1,5 +1,8 @@
 package dev.autorasqr.xuimanager.domain.repository
 
+import dev.autorasqr.xuimanager.domain.model.TlsHost
+import dev.autorasqr.xuimanager.domain.model.SelfStealHost
+import dev.autorasqr.xuimanager.domain.model.SelfStealProfile
 import dev.autorasqr.xuimanager.domain.model.InboundsSnapshot
 import dev.autorasqr.xuimanager.domain.model.SelfStealProgress
 import dev.autorasqr.xuimanager.domain.model.SniCheck
@@ -16,6 +19,7 @@ interface InboundRepository {
     /** Null when the panel cannot probe targets. With [nodeId], probes from that node when the app manages it. */
     suspend fun checkSni(serverId: Long, host: String, nodeId: Int? = null): SniCheck?
 
+    fun installTls(serverId: Long, host: TlsHost, port: Int)
     fun selfStealProgress(serverId: Long): StateFlow<SelfStealProgress?>
 
     /**
@@ -23,7 +27,7 @@ interface InboundRepository {
      * self-steal inbound. [sitePage] is the user's own index.html; null picks a random template.
      * Runs in the background; follow it with [selfStealProgress].
      */
-    fun installSelfSteal(serverId: Long, convertInboundId: Int?, fingerprint: String, sitePage: ByteArray?)
+    fun installSelfSteal(serverId: Long, host: SelfStealHost, convertInboundId: Int?, fingerprint: String, sitePage: ByteArray?, profile: SelfStealProfile = SelfStealProfile.VISION)
 
     /**
      * Replaces the page of an installed decoy site; null puts a fresh random template there. The site is on

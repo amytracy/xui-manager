@@ -1,5 +1,10 @@
 package dev.autorasqr.xuimanager.ui.clients
 
+import dev.autorasqr.xuimanager.domain.model.BulkAttachment
+import dev.autorasqr.xuimanager.domain.model.SelfStealProfile
+import dev.autorasqr.xuimanager.data.inbound.PinnedTls
+import dev.autorasqr.xuimanager.data.inbound.SelfStealJson
+import dev.autorasqr.xuimanager.data.deploy.DeployConfig
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import android.content.Context
@@ -66,6 +71,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -168,7 +176,17 @@ fun ClientsScreen(
                     } else if (snapshot.clients.isEmpty()) {
                         item { EmptyText(stringResource(R.string.clients_empty)) }
                     }
-                    items(snapshot.clients, key = { it.email }) { client ->
+                    if (snapshot.multiInbound && snapshot.clients.isNotEmpty() && snapshot.inbounds.isNotEmpty()) {
+                        item(key = "bulk-attach-action") {
+                            OutlinedButton(
+                                onClick = viewModel::openBulk, enabled = !state.refreshing,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(stringResource(R.string.bulk_attach_all))
+                            }
+                        }
+                    }
+                    items(snapshot.clients, key = { "client-" + it.email }) { client ->
                         ClientRow(client) { viewModel.openSubscription(client) }
                     }
                 }
@@ -176,6 +194,7 @@ fun ClientsScreen(
         }
     }
 
+    state.bulk?.let { BulkAttachDialog(it, viewModel) }
     state.form?.let { form ->
         ClientFormDialog(
             form = form,
@@ -188,6 +207,12 @@ fun ClientsScreen(
     state.subscription?.let { sheet ->
         ClientSheet(
             sheet = sheet,
+            profiles = state.snapshot?.inbounds.orEmpty().filter {
+                it.id in sheet.client.inboundIds && it.protocol == "vless" &&
+                    ((it.security == "reality" && DeployConfig.profile(it.remark) != null) ||
+                        (it.security == "tls" && PinnedTls.matches(it.remark)))
+            },
+            export = viewModel::selfStealJson,
             onDismiss = viewModel::closeSubscription,
             onEdit = { viewModel.openEdit(sheet.client) },
             onToggle = { viewModel.setEnabled(sheet.client, !sheet.client.enabled) },
@@ -345,7 +370,7 @@ private fun ClientFormDialog(
                         Switch(checked = form.enabled, onCheckedChange = viewModel::onEnabled)
                     }
                 }
-                if (inbounds.size > 1 || form.fieldError == ValidationField.INBOUNDS) {
+                if (inbounds.size > 1 || form.fieldError == ValidationField.INBOUNDS || form.inboundIds.isEmpty()) {
                     Text(
                         stringResource(if (multiInbound) R.string.client_inbounds_multi else R.string.client_inbounds_single),
                         style = MaterialTheme.typography.labelLarge,
@@ -355,9 +380,16 @@ private fun ClientFormDialog(
                             inbound = inbound,
                             selected = inbound.id in form.inboundIds,
                             multi = multiInbound,
-                            enabled = multiInbound || !form.isEdit,
+                            enabled = !form.busy && (multiInbound || !form.isEdit),
                             onClick = { viewModel.onInboundToggled(inbound.id) },
                         )
+                    }
+                    val raw = inbounds.filter {
+                        it.id in form.inboundIds && it.protocol == "vless" && it.network in setOf("raw", "tcp") &&
+                            it.security in setOf("tls", "reality")
+                    }
+                    if (raw.any { SelfStealJson.usesMux(it.remark) } && raw.any { !SelfStealJson.usesMux(it.remark) }) {
+                        Text(stringResource(R.string.selfsteal_flow_hint), color = LocalStatusColors.current.warning)
                     }
                     if (form.fieldError == ValidationField.INBOUNDS) {
                         Text(stringResource(ValidationField.INBOUNDS.messageRes()), color = MaterialTheme.colorScheme.error)
@@ -383,6 +415,77 @@ private fun ClientFormDialog(
             }
         },
         dismissButton = { TextButton(onClick = viewModel::closeForm, enabled = !form.busy) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun BulkAttachDialog(form: BulkForm, viewModel: ClientsViewModel) {
+    val clients = form.snapshot.clients
+    val plan = remember(clients, form.selected) { BulkAttachment(clients, form.selected) }
+    val missing = remember(form.snapshot) {
+        form.snapshot.inbounds.associate { ib -> ib.id to clients.count { ib.id !in it.inboundIds } }
+    }
+    val remaining = form.remaining
+    AlertDialog(
+        onDismissRequest = viewModel::closeBulk,
+        title = { Text(stringResource(R.string.bulk_attach_all)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                when {
+                    form.busy -> {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(stringResource(R.string.bulk_working))
+                    }
+                    remaining != null -> {
+                        Text(stringResource(R.string.bulk_verified, clients.size - remaining.size, clients.size))
+                        if (remaining.isNotEmpty()) {
+                            Text(stringResource(R.string.bulk_missing, remaining.size), color = MaterialTheme.colorScheme.error)
+                            Text(remaining.take(20).joinToString(", ") + if (remaining.size > 20) "…" else "")
+                        }
+                    }
+                    else -> {
+                        Text(stringResource(R.string.bulk_hint, clients.size, clients.count { !it.enabled }))
+                        form.snapshot.inbounds.forEach { inbound ->
+                            val count = missing.getValue(inbound.id)
+                            Column {
+                                InboundOption(
+                                    inbound = inbound,
+                                    selected = inbound.id in form.selected,
+                                    multi = true,
+                                    enabled = count > 0,
+                                    onClick = { viewModel.toggleBulk(inbound.id) },
+                                )
+                                Text(
+                                    if (count == 0) stringResource(R.string.bulk_already)
+                                    else stringResource(R.string.bulk_needed, count),
+                                    modifier = Modifier.padding(start = 48.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (form.snapshot.inbounds.any { it.id in form.selected && SelfStealJson.usesMux(it.remark) }) {
+                            Text(stringResource(R.string.bulk_mux_hint), color = LocalStatusColors.current.warning)
+                        }
+                        Text(stringResource(R.string.bulk_preview, plan.affected, plan.additions),
+                            style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+                form.error?.let { Text(it.message(), color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            if (!form.busy && remaining?.isEmpty() != true) {
+                Button(onClick = viewModel::attachAll, enabled = plan.additions > 0) {
+                    Text(stringResource(if (remaining == null) R.string.bulk_apply else R.string.retry))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = viewModel::closeBulk, enabled = !form.busy) {
+                Text(stringResource(if (remaining == null) R.string.cancel else R.string.close))
+            }
+        },
     )
 }
 
@@ -436,6 +539,8 @@ private fun FormField(
 @Composable
 private fun ClientSheet(
     sheet: SubscriptionSheet,
+    profiles: List<InboundSummary>,
+    export: suspend (Int, String, Boolean) -> String,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
     onToggle: () -> Unit,
@@ -500,6 +605,40 @@ private fun ClientSheet(
                             Text(stringResource(R.string.share))
                         }
                     }
+                }
+            }
+            if (profiles.isNotEmpty()) {
+                val scope = rememberCoroutineScope()
+                var busy by remember(sheet.client.email) { mutableStateOf(false) }
+                Text(stringResource(R.string.selfsteal_sensitive), Modifier.padding(horizontal = 24.dp),
+                    style = MaterialTheme.typography.bodySmall)
+                val supportsFinalMask = profiles.any {
+                    it.security == "reality" && DeployConfig.profile(it.remark) !in
+                        setOf(SelfStealProfile.XHTTP, SelfStealProfile.XHTTP_XMUX_2)
+                }
+                var finalMask by remember(sheet.client.email) { mutableStateOf(false) }
+                if (supportsFinalMask) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Switch(checked = finalMask, onCheckedChange = { finalMask = it })
+                        Text(stringResource(R.string.finalmask_export), Modifier.padding(start = 8.dp))
+                    }
+                }
+                profiles.forEach { profile ->
+                    OutlinedButton(enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                copySensitive(context, export(profile.id, sheet.client.email, finalMask))
+                                Toast.makeText(context, copiedMessage, Toast.LENGTH_SHORT).show()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                Toast.makeText(context, R.string.selfsteal_copy_error, Toast.LENGTH_LONG).show()
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }) { Text(stringResource(R.string.selfsteal_copy, profile.remark, profile.port)) }
                 }
             }
             HorizontalDivider()

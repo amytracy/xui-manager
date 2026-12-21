@@ -1,5 +1,6 @@
 package dev.autorasqr.xuimanager.data.panel.v3
 
+import dev.autorasqr.xuimanager.data.error.toAppError
 import dev.autorasqr.xuimanager.data.panel.ClientChanges
 import dev.autorasqr.xuimanager.data.panel.InboundJson
 import dev.autorasqr.xuimanager.data.panel.InboundSpec
@@ -14,6 +15,7 @@ import dev.autorasqr.xuimanager.data.panel.PanelInbound
 import dev.autorasqr.xuimanager.data.panel.PanelNode
 import dev.autorasqr.xuimanager.data.panel.PanelJson
 import dev.autorasqr.xuimanager.data.panel.PanelJson.bool
+import dev.autorasqr.xuimanager.data.panel.PanelJson.long
 import dev.autorasqr.xuimanager.data.panel.PanelJson.int
 import dev.autorasqr.xuimanager.data.panel.PanelJson.string
 import dev.autorasqr.xuimanager.data.panel.PanelStatus
@@ -102,19 +104,103 @@ internal class V3PanelApi(
         call { service.addClient(body) }
     }
 
+    override suspend fun vlessClient(email: String): JsonObject? {
+        val current = PanelJson.objectOrNull(json, call { service.client(email) }) ?: return null
+        val client = current["client"] as? JsonObject ?: return null
+        return JsonObject(client.filterKeys { it in setOf("uuid", "flow", "email") })
+    }
+
     override suspend fun updateClient(email: String, changes: ClientChanges) {
         val current = PanelJson.objectOrNull(json, call { service.client(email) })
             ?: throw AppException(AppError.PanelError("client not found"))
         val record = current["client"] as? JsonObject ?: throw AppException(AppError.PanelError("client not found"))
-        val attached = (current["inboundIds"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.intOrNull }.toSet()
+        val attached = bindings(current, email)
 
-        call { service.updateClient(email, V3ClientPayload.update(record, changes)) }
+        // The panel fans /update out to every old inbound. A membership-only change
+        // should not rewrite unrelated credentials or depend on every old node.
+        val changed = changes.email != email || changes.subId != record.string("subId").orEmpty() ||
+            changes.totalBytes != (record.long("totalGB") ?: 0L) ||
+            changes.expiryTime != (record.long("expiryTime") ?: 0L) ||
+            changes.enabled != (record.bool("enable") ?: true) ||
+            (changes.flowOverride != null && changes.flowOverride != record.string("flow").orEmpty())
+        if (changed) call { service.updateClient(email, V3ClientPayload.update(record, changes)) }
 
         val wanted = changes.inboundIds.toSet()
-        val toAttach = wanted - attached
-        val toDetach = attached - wanted
-        if (toAttach.isNotEmpty()) call { service.attach(changes.email, inboundIds(toAttach)) }
-        if (toDetach.isNotEmpty()) call { service.detach(changes.email, inboundIds(toDetach)) }
+        // A full update can also synchronize memberships. Do not send stale additions
+        // or remove unrelated bindings created concurrently on another panel.
+        val latest = if (changed && wanted != attached) readBindings(changes.email) else attached
+        val toAttach = wanted - latest
+        val toDetach = (attached - wanted) intersect latest
+        if (toAttach.isNotEmpty()) changeBindings(changes.email, toAttach, attach = true)
+        if (toDetach.isNotEmpty()) changeBindings(changes.email, toDetach, attach = false)
+    }
+
+    private suspend fun bindings(current: JsonObject, email: String): Set<Int> {
+        val record = current["client"] as? JsonObject ?: throw AppException(AppError.PanelError("client not found"))
+        if (record.string("email") != email) throw AppException(AppError.ClientBindingsMismatch)
+        val raw = (current["inboundIds"] as? JsonArray) ?: (record["inboundIds"] as? JsonArray)
+        if (raw != null) return raw.map { element ->
+            (element as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
+                ?: throw AppException(AppError.ClientBindingsMismatch)
+        }.toSet()
+        // Some panel versions omit the array or return null for unbound clients.
+        return listClients().singleOrNull { it.email == email }?.inboundIds?.toSet()
+            ?: throw AppException(AppError.ClientBindingsMismatch)
+    }
+
+    private suspend fun readBindings(email: String): Set<Int> {
+        val current = PanelJson.objectOrNull(json, call { service.client(email) })
+            ?: throw AppException(AppError.ClientBindingsMismatch)
+        return bindings(current, email)
+    }
+
+    private suspend fun changeBindings(email: String, ids: Set<Int>, attach: Boolean) {
+        var pending = ids
+        while (true) {
+            try {
+                val body = inboundIds(pending)
+                call { if (attach) service.attach(email, body) else service.detach(email, body) }
+                return
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A failed batch may have committed some or all changes. Verify the
+                // exact IDs instead of guessing from a localized "already attached".
+                val actual = try {
+                    readBindings(email)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                val remaining = when {
+                    actual == null -> pending
+                    attach -> pending - actual
+                    else -> pending intersect actual
+                }
+                if (remaining.isEmpty()) return
+                if (remaining.size >= pending.size) {
+                    throw AppException(AppError.ClientBinding(attach, remaining.sorted(), e.toAppError()), e)
+                }
+                pending = remaining
+            }
+        }
+    }
+
+    override suspend fun bulkAttach(emails: List<String>, inboundIds: Set<Int>) {
+        if (emails.isEmpty() || inboundIds.isEmpty()) return
+        val body = buildJsonObject {
+            putJsonArray("emails") { emails.distinct().forEach { add(JsonPrimitive(it)) } }
+            putJsonArray("inboundIds") { inboundIds.sorted().forEach { add(JsonPrimitive(it)) } }
+        }
+        // Per-client skips and partial failures are checked against the refreshed client list.
+        try {
+            call { service.bulkAttach(body) }
+        } catch (e: retrofit2.HttpException) {
+            if (e.code() != 404 && e.code() != 405) throw e
+            // Older v3 panels have only the individual attach endpoint.
+            for (email in emails.distinct()) changeBindings(email, inboundIds, attach = true)
+        }
     }
 
     override suspend fun deleteClient(email: String) {

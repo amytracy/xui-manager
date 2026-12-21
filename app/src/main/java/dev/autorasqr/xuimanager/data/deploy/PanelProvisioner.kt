@@ -1,5 +1,6 @@
 package dev.autorasqr.xuimanager.data.deploy
 
+import dev.autorasqr.xuimanager.data.inbound.PinnedTls
 import dev.autorasqr.xuimanager.data.error.toAppError
 import dev.autorasqr.xuimanager.data.geo.CountryLookup
 import dev.autorasqr.xuimanager.data.geo.Flags
@@ -90,11 +91,14 @@ class PanelProvisioner @Inject constructor(
         val flag = Flags.emoji(code)
         log(if (code != null) "Server country: $code $flag" else "Country not detected, using $flag")
         val request = inboundRequest(params, result, host).let { it.copy(remark = Flags.prefix(it.remark, flag)) }
-        val baseRemark = Flags.strip(request.remark)
-        val existing = api.listInbounds().firstOrNull { Flags.strip(it.remark) == baseRemark }
+        val baseRemark = if (params.pinnedTls) PinnedTls.REMARK else Flags.strip(request.remark)
+        val existing = api.listInbounds().firstOrNull { it.nodeId == null && Flags.strip(it.remark) == baseRemark }
         val inboundId = if (existing != null) {
             log("Reusing inbound #${existing.id} on port ${existing.port}")
             existing.id
+        } else if (params.pinnedTls) {
+            log("Creating VLESS RAW TLS on port ${result.inboundPort}")
+            api.addInbound(PinnedTls.fromPanel(api).spec(result.inboundPort, flag, null))
         } else {
             val created = factory.create(api, request, serverKeys, log = log)
             if (!created.targetVerified) warnings += DeployWarning.SNI_UNVERIFIED
@@ -191,9 +195,9 @@ class PanelProvisioner @Inject constructor(
             )
         } else {
             InboundRequest(
-                remark = if (result.selfstealPort != null) DeployConfig.SELFSTEAL_REMARK else DeployConfig.INBOUND_REMARK,
+                remark = if (result.selfstealPort != null) DeployConfig.SELFSTEAL_REMARK + params.selfStealProfile.suffix else DeployConfig.INBOUND_REMARK,
                 protocol = InboundProtocol.VLESS,
-                transport = InboundTransport.TCP,
+                transport = if (result.selfstealPort != null) params.selfStealProfile.transport else InboundTransport.TCP,
                 port = result.inboundPort,
                 sni = params.sni,
                 fingerprint = params.fingerprint,
@@ -228,7 +232,7 @@ class PanelProvisioner @Inject constructor(
         /** The inbound new clients go to: one the app created, otherwise the first that can have clients. */
         fun defaultInbound(inbounds: List<PanelInbound>): PanelInbound? {
             val own = inbounds.filter { it.nodeId == null }
-            return own.firstOrNull { Flags.strip(it.remark) == DeployConfig.SELFSTEAL_REMARK }
+            return own.firstOrNull { DeployConfig.profile(it.remark) != null || PinnedTls.matches(it.remark) }
                 ?: own.firstOrNull { Flags.strip(it.remark) == DeployConfig.INBOUND_REMARK }
                 ?: own.firstOrNull { it.protocol in CLIENT_PROTOCOLS }
                 ?: inbounds.firstOrNull { it.protocol in CLIENT_PROTOCOLS }

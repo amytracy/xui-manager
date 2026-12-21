@@ -1,7 +1,6 @@
 package dev.autorasqr.xuimanager.ui.deploy
 
-import android.content.ContentResolver
-import android.net.Uri
+import dev.autorasqr.xuimanager.domain.model.SelfStealProfile
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,7 +25,6 @@ import dev.autorasqr.xuimanager.domain.repository.ServerRepository
 import dev.autorasqr.xuimanager.domain.usecase.InboundMatrix
 import dev.autorasqr.xuimanager.ui.common.SitePageChoice
 import dev.autorasqr.xuimanager.ui.common.asAppError
-import dev.autorasqr.xuimanager.ui.common.readSitePage
 import dev.autorasqr.xuimanager.ui.navigation.DeployRoute
 import dev.autorasqr.xuimanager.ui.servers.HostKeyPrompt
 import kotlinx.coroutines.CancellationException
@@ -47,6 +45,8 @@ data class DeployUiState(
     val fingerprint: String = DEFAULT_FINGERPRINT,
     /** One-click on a server with a domain: borrow the server's own decoy site instead of someone else's. */
     val selfSteal: Boolean = true,
+    val pinnedTls: Boolean = false,
+    val selfStealProfile: SelfStealProfile = SelfStealProfile.VISION,
     /** The user's own decoy page for self-steal; empty picks a random template. */
     val sitePage: SitePageChoice = SitePageChoice(),
     /** RoscomVPN routing profile in the subscription (RU/BY direct in Happ and INCY). */
@@ -98,16 +98,13 @@ class DeployViewModel @Inject constructor(
 
     fun onSni(value: String?) = _state.update { it.copy(sni = value) }
     fun onFingerprint(value: String) = _state.update { it.copy(fingerprint = value) }
+    fun onPinnedTls(enabled: Boolean) = _state.update { it.copy(pinnedTls = enabled) }
+    fun onSelfStealProfile(value: SelfStealProfile) = _state.update {
+        it.copy(selfStealProfile = value, fingerprint = "firefox")
+    }
     fun onSelfSteal(value: Boolean) = _state.update { it.copy(selfSteal = value) }
 
-    fun onSitePage(resolver: ContentResolver, uri: Uri) {
-        viewModelScope.launch {
-            val page = readSitePage(resolver, uri)
-            _state.update { it.copy(sitePage = page) }
-        }
-    }
-
-    fun resetSitePage() = _state.update { it.copy(sitePage = SitePageChoice()) }
+    fun onSitePage(page: SitePageChoice) = _state.update { it.copy(sitePage = page) }
     fun onClientRouting(value: Boolean) = _state.update { it.copy(clientRouting = value) }
     fun onMode(value: DeployMode) = _state.update { it.copy(mode = value, error = null) }
 
@@ -123,6 +120,8 @@ class DeployViewModel @Inject constructor(
     fun start() {
         val current = _state.value
         if (current.prechecking) return
+        if (current.mode == DeployMode.ONE_CLICK && !current.pinnedTls && current.selfSteal &&
+            current.server?.domain != null && current.sitePage.invalid) return
         if (current.mode == DeployMode.MANUAL) {
             val config = current.manual.toConfig()
             val invalid = if (config == null) ValidationField.INBOUND_PORT else InboundMatrix.validate(config, current.server?.sshPort ?: 22)
@@ -201,6 +200,8 @@ class DeployViewModel @Inject constructor(
             existingAction = action,
             manual = current.manual.toConfig().takeIf { current.mode == DeployMode.MANUAL && action != ExistingInstallAction.ADOPT },
             fingerprint = current.fingerprint,
+            pinnedTls = current.pinnedTls && current.mode == DeployMode.ONE_CLICK,
+            selfStealProfile = current.selfStealProfile,
             selfSteal = current.selfSteal && current.server?.domain != null,
             sitePage = current.sitePage.bytes,
             clientRouting = current.clientRouting && current.server?.isNode != true,

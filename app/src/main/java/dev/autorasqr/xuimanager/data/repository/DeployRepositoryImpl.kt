@@ -2,6 +2,7 @@ package dev.autorasqr.xuimanager.data.repository
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.autorasqr.xuimanager.data.inbound.PinnedTls
 import dev.autorasqr.xuimanager.data.db.DeployJobDao
 import dev.autorasqr.xuimanager.data.db.DeployJobEntity
 import dev.autorasqr.xuimanager.data.db.ServerDao
@@ -101,6 +102,9 @@ class DeployRepositoryImpl @Inject constructor(
             null
         }
 
+        val pinned = options.pinnedTls && options.mode == DeployMode.ONE_CLICK &&
+            options.existingAction != ExistingInstallAction.ADOPT
+        if (pinned && server.sshPort == PinnedTls.PORT) throw AppException(AppError.PortBusy(PinnedTls.PORT))
         val panelPort = random.port()
         var subPort = random.port()
         while (subPort == panelPort) subPort = random.port()
@@ -121,12 +125,14 @@ class DeployRepositoryImpl @Inject constructor(
             panelUsername = random.alphanumeric(10),
             panelPort = panelPort,
             subPort = subPort,
-            inboundPort = manual?.port ?: DeployConfig.DEFAULT_INBOUND_PORT,
+            pinnedTls = pinned,
+            inboundPort = manual?.port ?: if (pinned) PinnedTls.PORT else DeployConfig.DEFAULT_INBOUND_PORT,
             // A port the user typed must be honoured or fail; one-click may move off 443.
-            inboundPortStrict = manual != null,
+            inboundPortStrict = manual != null || pinned,
             manual = manual,
             serverHost = server.deployHost,
-            selfSteal = options.selfSteal && server.domain != null && options.mode == DeployMode.ONE_CLICK &&
+            selfStealProfile = options.selfStealProfile,
+            selfSteal = !pinned && options.selfSteal && server.domain != null && options.mode == DeployMode.ONE_CLICK &&
                 options.existingAction != ExistingInstallAction.ADOPT,
             clientRouting = options.clientRouting && options.existingAction != ExistingInstallAction.ADOPT,
             fingerprint = options.fingerprint.takeIf { it in Fingerprints.all } ?: DEFAULT_FINGERPRINT,

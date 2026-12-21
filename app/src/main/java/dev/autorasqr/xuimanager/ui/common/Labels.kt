@@ -152,6 +152,11 @@ fun AppError.message(context: Context): String = when (this) {
     AppError.PanelNotDeployed -> context.getString(R.string.error_panel_not_deployed)
     is AppError.UnsupportedPanelVersion -> context.getString(R.string.error_unsupported_panel, version)
     AppError.NoInbound -> context.getString(R.string.error_no_inbound)
+    is AppError.ClientBinding -> context.getString(
+        if (attach) R.string.error_client_attach else R.string.error_client_detach,
+        ids.joinToString { "#$it" }, reason.message(context),
+    )
+    AppError.ClientBindingsMismatch -> context.getString(R.string.error_client_bindings_mismatch)
     is AppError.PanelError -> context.getString(R.string.error_panel, message)
     is AppError.Validation -> context.getString(field.messageRes())
     is AppError.Unexpected -> context.getString(R.string.error_unexpected, message ?: "—")

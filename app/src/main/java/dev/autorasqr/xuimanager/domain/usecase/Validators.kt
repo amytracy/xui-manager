@@ -47,16 +47,25 @@ object ServerDraftValidator {
 
 object ClientDraftValidator {
     private val email = Regex("""^[A-Za-z0-9._@+-]{1,64}$""")
+    // Older panel records may use identifiers outside our new-client format.
+    private fun validExisting(value: String) = value.isNotBlank() && value !in setOf(".", "..") &&
+        value.none { it.isWhitespace() || it.isISOControl() || it == '/' || it == '\\' }
+
     private val subId = Regex("""^[A-Za-z0-9_-]{4,64}$""")
 
     /**
      * [existingEmails] are the other clients' emails (exclude the client being edited). A negative expiryTime is
      * allowed: it is 3x-ui's "delayed start" and only comes from clients created in the panel itself.
      */
-    fun validate(draft: ClientDraft, existingEmails: Collection<String>): ValidationField? = when {
-        !email.matches(draft.email) -> ValidationField.EMAIL
+    fun validate(
+        draft: ClientDraft,
+        existingEmails: Collection<String>,
+        originalEmail: String? = null,
+        originalSubId: String? = null,
+    ): ValidationField? = when {
+        !email.matches(draft.email) && (draft.email != originalEmail || !validExisting(draft.email)) -> ValidationField.EMAIL
         existingEmails.any { it.equals(draft.email, ignoreCase = true) } -> ValidationField.EMAIL_TAKEN
-        !subId.matches(draft.subId) -> ValidationField.SUB_ID
+        !subId.matches(draft.subId) && (draft.subId != originalSubId || !validExisting(draft.subId)) -> ValidationField.SUB_ID
         draft.totalBytes < 0 -> ValidationField.TRAFFIC
         draft.inboundIds.isEmpty() -> ValidationField.INBOUNDS
         else -> null

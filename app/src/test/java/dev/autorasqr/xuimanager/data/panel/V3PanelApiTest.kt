@@ -1,5 +1,6 @@
 package dev.autorasqr.xuimanager.data.panel
 
+import dev.autorasqr.xuimanager.data.inbound.PinnedTls
 import dev.autorasqr.xuimanager.data.error.toAppError
 import dev.autorasqr.xuimanager.data.panel.net.PanelHttpClientFactory
 import dev.autorasqr.xuimanager.domain.model.AppError
@@ -150,6 +151,24 @@ class V3PanelApiTest {
     }
 
     @Test
+    fun `pinned TLS uses the leaf certificate from the selected panel`() = runBlocking {
+        val pin = "ab".repeat(32)
+        respond("""{"success":true,"obj":{"webCertFile":"/chain.pem","webKeyFile":"/key.pem"}}""")
+        respond("""{"success":true,"obj":["$pin","chain"]}""")
+        respond("""{"success":true,"obj":{"id":9}}""")
+        val panel = api()
+        val tls = PinnedTls.fromPanel(panel)
+        assertEquals(9, panel.addInbound(tls.spec(5432, "🇪🇺", 3)))
+        server.takeRequest()
+        server.takeRequest()
+        val payload = json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
+        assertEquals("3", payload.getValue("nodeId").jsonPrimitive.content)
+        val settings = payload.getValue("streamSettings").jsonObject.getValue("tlsSettings").jsonObject
+        assertEquals("postgresql", settings.getValue("alpn").jsonArray.single().jsonPrimitive.content)
+        assertEquals(pin, settings.getValue("settings").jsonObject.getValue("pinnedPeerCertSha256").jsonArray.single().jsonPrimitive.content)
+    }
+
+    @Test
     fun `reality inbound payload matches the panel schema`() = runBlocking {
         respond("""{"success":true,"msg":"created","obj":{"id":7,"port":443,"protocol":"vless"}}""")
         val id = api().addInbound(
@@ -212,6 +231,7 @@ class V3PanelApiTest {
     fun `update reads the record, posts the full payload and attaches the difference`() = runBlocking {
         respond("""{"success":true,"obj":{"client":{"id":5,"email":"anna","uuid":"u-1","subId":"s1","flow":"","totalGB":0,"expiryTime":0,"enable":true},"inboundIds":[3,4]}}""")
         respond("""{"success":true,"msg":"Client updated"}""")
+        respond("""{"success":true,"obj":{"client":{"email":"anna2"},"inboundIds":[3,4]}}""")
         respond("""{"success":true}""")
         respond("""{"success":true}""")
         api().updateClient("anna", ClientChanges("anna2", "s1", 0, 0, enabled = true, inboundIds = listOf(3, 7)))
@@ -222,12 +242,96 @@ class V3PanelApiTest {
         val body = json.parseToJsonElement(update.body!!.utf8()).jsonObject
         assertEquals("u-1", body["id"]!!.jsonPrimitive.content)
         assertEquals("anna2", body["email"]!!.jsonPrimitive.content)
+        assertTrue(server.takeRequest().url.encodedPath.endsWith("/get/anna2"))
         val attach = server.takeRequest()
         assertEquals("/s3cretPath/panel/api/clients/anna2/attach", attach.url.encodedPath)
         assertEquals(listOf(7), json.parseToJsonElement(attach.body!!.utf8()).jsonObject["inboundIds"]!!.jsonArray.map { it.jsonPrimitive.int })
         val detach = server.takeRequest()
         assertEquals("/s3cretPath/panel/api/clients/anna2/detach", detach.url.encodedPath)
         assertEquals(listOf(4), json.parseToJsonElement(detach.body!!.utf8()).jsonObject["inboundIds"]!!.jsonArray.map { it.jsonPrimitive.int })
+    }
+
+    @Test
+    fun `binding alone skips the full client update and attaches before detaching`() = runBlocking {
+        respond("""{"success":true,"obj":{"client":{"email":"anna","subId":"sub1","flow":"","totalGB":0,"expiryTime":0,"enable":true},"inboundIds":[3,4]}}""")
+        respond("""{"success":true}""")
+        respond("""{"success":true}""")
+        api().updateClient("anna", ClientChanges("anna", "sub1", 0, 0, true, listOf(4, 7), flowOverride = ""))
+        server.takeRequest()
+        assertTrue(server.takeRequest().url.encodedPath.endsWith("/anna/attach"))
+        assertTrue(server.takeRequest().url.encodedPath.endsWith("/anna/detach"))
+    }
+
+    @Test
+    fun `attachment failure never removes old memberships`() = runBlocking {
+        respond("""{"success":true,"obj":{"client":{"email":"anna","subId":"sub1","enable":true},"inboundIds":[3]}}""")
+        respond("""{"success":false,"msg":"node unavailable"}""")
+        respond("""{"success":true,"obj":{"client":{"email":"anna"},"inboundIds":[3]}}""")
+        try {
+            api().updateClient("anna", ClientChanges("anna", "sub1", 0, 0, true, listOf(7)))
+            fail("expected binding error")
+        } catch (e: AppException) {
+            assertEquals(AppError.ClientBinding(true, listOf(7), AppError.PanelError("node unavailable")), e.error)
+        }
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun `already attached is accepted only when the panel confirms the requested ID`() = runBlocking {
+        respond("""{"success":true,"obj":{"client":{"email":"anna","subId":"sub1"},"inboundIds":[3]}}""")
+        respond("""{"success":false,"msg":"already attached"}""")
+        respond("""{"success":true,"obj":{"client":{"email":"anna"},"inboundIds":[3,7]}}""")
+        api().updateClient("anna", ClientChanges("anna", "sub1", 0, 0, true, listOf(3, 7)))
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun `partial attachment retries only missing IDs`() = runBlocking {
+        respond("""{"success":true,"obj":{"client":{"email":"anna","subId":"sub1","inboundIds":[3]}}}""")
+        respond("""{"success":false,"msg":"already attached"}""")
+        respond("""{"success":true,"obj":{"client":{"email":"anna"},"inboundIds":[3,7]}}""")
+        respond("""{"success":true}""")
+        api().updateClient("anna", ClientChanges("anna", "sub1", 0, 0, true, listOf(3, 7, 9)))
+        server.takeRequest()
+        assertEquals("""{"inboundIds":[7,9]}""", server.takeRequest().body!!.utf8())
+        server.takeRequest()
+        assertEquals("""{"inboundIds":[9]}""", server.takeRequest().body!!.utf8())
+    }
+
+    @Test
+    fun `switching from Vision to Mux still clears flow`() = runBlocking {
+        respond("""{"success":true,"obj":{"client":{"email":"anna","subId":"sub1","flow":"xtls-rprx-vision","enable":true},"inboundIds":[3]}}""")
+        respond("""{"success":true}""")
+        respond("""{"success":true,"obj":{"client":{"email":"anna"},"inboundIds":[3]}}""")
+        respond("""{"success":true}""")
+        api().updateClient("anna", ClientChanges("anna", "sub1", 0, 0, true, listOf(3, 7), flowOverride = ""))
+        server.takeRequest()
+        val update = server.takeRequest()
+        assertTrue(update.url.encodedPath.endsWith("/update/anna"))
+        assertEquals("", json.parseToJsonElement(update.body!!.utf8()).jsonObject.getValue("flow").jsonPrimitive.content)
+        assertTrue(server.takeRequest().url.encodedPath.endsWith("/get/anna"))
+        assertTrue(server.takeRequest().url.encodedPath.endsWith("/anna/attach"))
+    }
+
+    @Test
+    fun `bulk attach sends only the selected ids and client names`() = runBlocking {
+        respond("""{"success":true,"obj":{"attached":["a"],"skipped":["b"],"errors":null}}""")
+        api().bulkAttach(listOf("a", "b", "a"), setOf(7, 3))
+        val request = server.takeRequest()
+        assertTrue(request.url.encodedPath.endsWith("/clients/bulkAttach"))
+        assertEquals("""{"emails":["a","b"],"inboundIds":[3,7]}""", request.body!!.utf8())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `older v3 falls back to additive attachment only`() = runBlocking {
+        respond("missing", 404)
+        respond("""{"success":true}""")
+        respond("""{"success":true}""")
+        api().bulkAttach(listOf("a", "b"), setOf(3))
+        server.takeRequest()
+        assertTrue(server.takeRequest().url.encodedPath.endsWith("/a/attach"))
+        assertTrue(server.takeRequest().url.encodedPath.endsWith("/b/attach"))
     }
 
     @Test

@@ -1,5 +1,9 @@
 package dev.autorasqr.xuimanager.data.repository
 
+import dev.autorasqr.xuimanager.data.inbound.PinnedTls
+import dev.autorasqr.xuimanager.domain.model.TlsHost
+import dev.autorasqr.xuimanager.domain.model.SelfStealHost
+import dev.autorasqr.xuimanager.domain.model.SelfStealProfile
 import dev.autorasqr.xuimanager.data.db.PanelEmbedded
 import dev.autorasqr.xuimanager.data.db.ServerDao
 import dev.autorasqr.xuimanager.data.db.toDomain
@@ -25,7 +29,6 @@ import dev.autorasqr.xuimanager.domain.model.AppException
 import dev.autorasqr.xuimanager.domain.model.DeployState
 import dev.autorasqr.xuimanager.domain.model.InboundItem
 import dev.autorasqr.xuimanager.domain.model.InboundProtocol
-import dev.autorasqr.xuimanager.domain.model.InboundTransport
 import dev.autorasqr.xuimanager.domain.model.InboundsSnapshot
 import dev.autorasqr.xuimanager.domain.model.NodeChoice
 import dev.autorasqr.xuimanager.domain.model.NodeStatus
@@ -82,6 +85,22 @@ class InboundRepositoryImpl @Inject constructor(
             domain = server.domain,
             selfStealPort = server.panel?.selfstealPort,
             nodes = nodes,
+            tlsHosts = buildList {
+                if (api.capabilities.nodes) add(TlsHost(null, serverId, server.name, server.host))
+                nodes.forEach { node ->
+                    val child = nodeServers.singleOrNull { it.nodeId == node.id && it.id == node.serverId }
+                    if (child != null) add(TlsHost(node.id, child.id, node.name, child.host))
+                }
+            },
+            selfStealHosts = buildList {
+                server.domain?.let { add(SelfStealHost(null, serverId, server.name, it)) }
+                nodes.forEach { node ->
+                    val child = nodeServers.singleOrNull { it.nodeId == node.id && it.id == node.serverId }
+                    if (child != null && !child.domain.isNullOrBlank()) {
+                        add(SelfStealHost(node.id, child.id, node.name, child.domain))
+                    }
+                }
+            },
         )
     }
 
@@ -145,15 +164,56 @@ class InboundRepositoryImpl @Inject constructor(
         flowFor(serverId).update { if (it?.state == DeployState.RUNNING) it else null }
     }
 
-    override fun installSelfSteal(serverId: Long, convertInboundId: Int?, fingerprint: String, sitePage: ByteArray?) =
-        startSelfSteal(serverId, SelfStealAction.INSTALL) { log ->
-            val server = serverDao.get(serverId)?.toDomain() ?: throw AppException(AppError.Unexpected("server not found"))
-            val domain = server.domain ?: throw AppException(AppError.SelfStealFailed(SelfStealIssue.NO_DOMAIN))
-            val port = runSelfStealScript(server, "install", domain, log, sitePage)
-                ?: throw AppException(AppError.Unexpected("result.env has no SELFSTEAL_PORT"))
-            updatePanel(serverId) { it.copy(selfstealPort = port) }
+    private suspend fun occupiedPorts(api: PanelApi, serverId: Long, server: Server, nodeId: Int?): MutableSet<Int> {
+        val used = api.listInbounds().filter { it.nodeId == nodeId }.map { it.port }.toMutableSet()
+        if (nodeId == null) {
+            require(server.id == serverId)
+        } else {
+            require(server.masterServerId == serverId && server.nodeId == nodeId)
+            val registered = api.listNodes().any {
+                it.id == nodeId && !it.transitive && it.enabled && it.port == server.panel?.port &&
+                    it.address.equals(server.panelHost, ignoreCase = true)
+            }
+            if (!registered) throw AppException(AppError.PanelError("Check node #$nodeId registration and enabled status"))
+            val local = panels.forServer(server.id).second
+            used += local.listInbounds().filter { it.nodeId == null }.map { it.port }
+        }
+        used += server.sshPort
+        server.panel?.let { used += it.port; used += it.subPort }
+        server.panel?.selfstealPort?.let { used += it }
+        return used
+    }
 
+    override fun installTls(serverId: Long, host: TlsHost, port: Int) =
+        startSelfSteal(serverId, SelfStealAction.TLS) { log ->
             val api = panels.forServer(serverId).second
+            val (server, local) = panels.forServer(host.serverId)
+            require(server.host == host.address && port in 1..65535)
+            if (port in occupiedPorts(api, serverId, server, host.nodeId)) throw AppException(AppError.PortBusy(port))
+            val tls = PinnedTls.fromPanel(local)
+            log("Creating VLESS RAW TLS on port $port" + (host.nodeId?.let { " on node #$it" } ?: ""))
+            val id = api.addInbound(tls.spec(port, countries.flag(server.host), host.nodeId))
+            if (host.nodeId == null) api.restartXray()
+            id
+        }
+
+    override fun installSelfSteal(serverId: Long, host: SelfStealHost, convertInboundId: Int?, fingerprint: String, sitePage: ByteArray?, profile: SelfStealProfile) =
+        startSelfSteal(serverId, SelfStealAction.INSTALL) { log ->
+            val api = panels.forServer(serverId).second
+            val server = serverDao.get(host.serverId)?.toDomain() ?: throw AppException(AppError.Unexpected("server not found"))
+            val domain = server.domain?.takeIf { it == host.domain }
+                ?: throw AppException(AppError.SelfStealFailed(SelfStealIssue.NO_DOMAIN))
+            val nodeId = host.nodeId
+            require(nodeId == null || convertInboundId == null)
+            val used = occupiedPorts(api, serverId, server, nodeId)
+            if (nodeId != null) log("Self-steal on node #$nodeId ($domain)")
+            val port = server.panel?.selfstealPort?.also {
+                if (sitePage != null) runSelfStealScript(server, "page", domain, log, sitePage)
+            } ?: runSelfStealScript(server, "install", domain, log, sitePage)
+                ?: throw AppException(AppError.Unexpected("result.env has no SELFSTEAL_PORT"))
+            updatePanel(server.id) { it.copy(selfstealPort = port) }
+            used += port
+
             val target = SelfStealTarget(domain, port)
             val fp = fingerprint(fingerprint)
             val inboundId = if (convertInboundId != null) {
@@ -162,26 +222,30 @@ class InboundRepositoryImpl @Inject constructor(
                 api.updateInbound(convertInboundId, InboundJson.patchReality(current, target.target, domain, fp))
                 convertInboundId
             } else {
-                val used = api.listInbounds().filter { it.nodeId == null }.map { it.port }.toSet()
-                val inboundPort = if (443 !in used) 443 else generateSequence { random.port() }.first { it !in used && it != server.sshPort }
+                val inboundPort = if (443 !in used) 443 else generateSequence { random.port() }.first { it !in used }
                 val flag = countries.flag(server.host)
                 factory.create(
                     api,
                     InboundRequest(
-                        remark = Flags.prefix(DeployConfig.SELFSTEAL_REMARK, flag),
+                        remark = Flags.prefix(DeployConfig.SELFSTEAL_REMARK + profile.suffix, flag),
                         protocol = InboundProtocol.VLESS,
-                        transport = InboundTransport.TCP,
+                        transport = profile.transport,
                         port = inboundPort,
                         sni = null,
                         fingerprint = fp,
                         selfSteal = target,
+                        nodeId = nodeId,
                     ),
                     serverKeys = null,
                     log = log,
                 ).id
             }
-            api.restartXray()
-            log("Xray restarted; clients need to refresh their subscription")
+            if (nodeId == null) {
+                api.restartXray()
+                log("Xray restarted; clients need to refresh their subscription")
+            } else {
+                log("Inbound #$inboundId assigned to node #$nodeId for panel synchronization")
+            }
             inboundId
         }
 

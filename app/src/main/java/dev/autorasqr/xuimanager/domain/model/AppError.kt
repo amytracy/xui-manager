@@ -58,6 +58,8 @@ sealed interface AppError {
     data object PanelNotDeployed : AppError
     data class UnsupportedPanelVersion(val version: String) : AppError
     data object NoInbound : AppError
+    data class ClientBinding(val attach: Boolean, val ids: List<Int>, val reason: AppError) : AppError
+    data object ClientBindingsMismatch : AppError
     data class PanelError(val message: String) : AppError
     data class Validation(val field: ValidationField) : AppError
     data class Unexpected(val message: String?) : AppError

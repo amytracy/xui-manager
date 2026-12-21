@@ -1,5 +1,6 @@
 package dev.autorasqr.xuimanager.data.deploy
 
+import dev.autorasqr.xuimanager.domain.model.SelfStealProfile
 import dev.autorasqr.xuimanager.domain.model.DEFAULT_FINGERPRINT
 import dev.autorasqr.xuimanager.domain.model.DeployMode
 import dev.autorasqr.xuimanager.domain.model.ExistingInstallAction
@@ -33,6 +34,8 @@ data class StoredDeployParams(
     val selfSteal: Boolean = false,
     /** Hand the RoscomVPN routing profile to clients through the subscription. */
     val clientRouting: Boolean = false,
+    val pinnedTls: Boolean = false,
+    val selfStealProfile: SelfStealProfile = SelfStealProfile.VISION,
 ) {
     val adopt: Boolean get() = existingAction == ExistingInstallAction.ADOPT
 }

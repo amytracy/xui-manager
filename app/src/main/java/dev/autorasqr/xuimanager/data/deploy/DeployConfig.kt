@@ -1,6 +1,14 @@
 package dev.autorasqr.xuimanager.data.deploy
 
+import dev.autorasqr.xuimanager.data.geo.Flags
+import dev.autorasqr.xuimanager.domain.model.SelfStealProfile
+
 object DeployConfig {
+    fun profile(remark: String): SelfStealProfile? {
+        val name = Flags.strip(remark)
+        return SelfStealProfile.entries.firstOrNull { name == SELFSTEAL_REMARK + it.suffix }
+    }
+
     /** Pinned 3x-ui release. Changing it requires updating [INSTALLER_SHA256] from the same tag. */
     const val XUI_VERSION = "v3.10.2"
     const val INSTALLER_URL = "https://raw.githubusercontent.com/MHSanaei/3x-ui/$XUI_VERSION/install.sh"

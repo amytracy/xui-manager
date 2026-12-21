@@ -59,7 +59,12 @@ object InboundJson {
     fun streamSettings(spec: InboundSpec): JsonObject = buildJsonObject {
         put("network", networkName(spec.transport))
         val reality = spec.reality
-        put("security", if (reality != null) "reality" else "none")
+        val tls = spec.pinnedTls
+        if (tls != null) {
+            require(reality == null && spec.protocol == InboundProtocol.VLESS && spec.transport == InboundTransport.TCP)
+            put("security", "tls")
+            put("tlsSettings", tls.serverSettings())
+        } else put("security", if (reality != null) "reality" else "none")
         put("externalProxy", JsonArray(emptyList()))
         if (reality != null) {
             putJsonObject("realitySettings") {
@@ -102,7 +107,7 @@ object InboundJson {
             InboundTransport.XHTTP -> putJsonObject("xhttpSettings") {
                 put("path", spec.path)
                 put("host", "")
-                put("mode", "auto")
+                put("mode", if (spec.packetUp) "packet-up" else "auto")
                 put("xPaddingBytes", "100-1000")
             }
         }

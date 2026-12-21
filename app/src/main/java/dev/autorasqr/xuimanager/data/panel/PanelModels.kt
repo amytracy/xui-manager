@@ -1,5 +1,6 @@
 package dev.autorasqr.xuimanager.data.panel
 
+import dev.autorasqr.xuimanager.data.inbound.PinnedTls
 import dev.autorasqr.xuimanager.domain.model.InboundProtocol
 import dev.autorasqr.xuimanager.domain.model.InboundTransport
 import kotlinx.serialization.json.JsonObject
@@ -121,6 +122,7 @@ data class ClientChanges(
     val expiryTime: Long,
     val enabled: Boolean,
     val inboundIds: List<Int>,
+    val flowOverride: String? = null,
 )
 
 data class RealityParams(
@@ -150,6 +152,8 @@ data class InboundSpec(
     val shadowsocksPassword: String?,
     /** Node to host the inbound on (3x-ui v3); null for the panel itself. */
     val nodeId: Int? = null,
+    val packetUp: Boolean = false,
+    val pinnedTls: PinnedTls? = null,
 ) {
     override fun toString() =
         "InboundSpec(remark=$remark, port=$port, protocol=$protocol, transport=$transport, reality=$reality, path=$path, nodeId=$nodeId)"

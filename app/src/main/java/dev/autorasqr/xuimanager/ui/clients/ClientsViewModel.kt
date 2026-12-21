@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.autorasqr.xuimanager.domain.model.BulkAttachment
 import dev.autorasqr.xuimanager.R
 import dev.autorasqr.xuimanager.data.deploy.RandomTokens
 import dev.autorasqr.xuimanager.domain.model.AppError
@@ -60,7 +61,16 @@ data class PendingConfirmation(val action: ClientAction, val email: String)
 /** One-shot feedback shown in a snackbar. */
 data class UiMessage(@param:StringRes val text: Int? = null, val error: AppError? = null)
 
+data class BulkForm(
+    val snapshot: ClientsSnapshot,
+    val selected: Set<Int> = emptySet(),
+    val busy: Boolean = false,
+    val remaining: List<String>? = null,
+    val error: AppError? = null,
+)
+
 data class ClientsUiState(
+    val bulk: BulkForm? = null,
     val snapshot: ClientsSnapshot? = null,
     val refreshing: Boolean = false,
     val error: AppError? = null,
@@ -95,6 +105,52 @@ class ClientsViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 _state.update { it.copy(refreshing = false, error = e.asAppError()) }
+            }
+        }
+    }
+
+    fun openBulk() {
+        val snapshot = _state.value.snapshot ?: return
+        if (!snapshot.multiInbound || snapshot.clients.isEmpty() || snapshot.inbounds.isEmpty()) return
+        _state.update { it.copy(bulk = BulkForm(snapshot)) }
+    }
+
+    fun closeBulk() = _state.update { if (it.bulk?.busy == true) it else it.copy(bulk = null) }
+
+    fun toggleBulk(id: Int) = _state.update { state ->
+        val form = state.bulk ?: return@update state
+        if (form.busy || form.remaining != null) return@update state
+        val ids = if (id in form.selected) form.selected - id else form.selected + id
+        state.copy(bulk = form.copy(selected = ids))
+    }
+
+    fun attachAll() {
+        val form = _state.value.bulk ?: return
+        val plan = BulkAttachment(form.snapshot.clients, form.selected)
+        if (form.busy || plan.additions == 0) return
+        _state.update { it.copy(bulk = form.copy(busy = true, error = null)) }
+        viewModelScope.launch {
+            var failure: AppError? = null
+            try {
+                repository.attachAll(serverId, plan)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failure = e.asAppError()
+            }
+            // Even a failed request may have committed some of the requested pairs.
+            try {
+                val fresh = repository.load(serverId)
+                val remaining = plan.unconfirmed(fresh.clients)
+                _state.update {
+                    it.copy(snapshot = fresh, error = null, bulk = form.copy(
+                        busy = false, remaining = remaining, error = failure.takeIf { remaining.isNotEmpty() },
+                    ))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(bulk = form.copy(busy = false, remaining = null, error = e.asAppError())) }
             }
         }
     }
@@ -154,6 +210,7 @@ class ClientsViewModel @Inject constructor(
     fun onEnabled(value: Boolean) = editForm { copy(enabled = value) }
 
     fun onInboundToggled(id: Int) {
+        if (_state.value.form?.busy == true) return
         val multi = _state.value.snapshot?.multiInbound ?: false
         editForm {
             val next = when {
@@ -167,6 +224,7 @@ class ClientsViewModel @Inject constructor(
 
     fun saveForm() {
         val form = _state.value.form ?: return
+        if (form.busy) return
         val gb = form.trafficGb.ifEmpty { "0" }.toDoubleOrNull()
         val days = form.days.ifEmpty { "0" }.toLongOrNull()
         val numberError = when {
@@ -192,7 +250,8 @@ class ClientsViewModel @Inject constructor(
         )
         val others = _state.value.snapshot?.clients.orEmpty().map { it.email }
             .filterNot { form.originalEmail != null && it.equals(form.originalEmail, ignoreCase = true) }
-        ClientDraftValidator.validate(draft, others)?.let { field ->
+        val previous = _state.value.snapshot?.clients?.firstOrNull { it.email == form.originalEmail }
+        ClientDraftValidator.validate(draft, others, previous?.email, previous?.subId)?.let { field ->
             editForm { copy(fieldError = field) }
             return
         }
@@ -205,16 +264,26 @@ class ClientsViewModel @Inject constructor(
                     repository.updateClient(serverId, form.originalEmail, draft)
                 }
                 val snapshot = repository.load(serverId)
+                val saved = snapshot.clients.firstOrNull { it.email.equals(draft.email, ignoreCase = true) }
+                val confirmed = saved != null && saved.inboundIds.toSet() == draft.inboundIds.toSet()
                 _state.update {
-                    it.copy(snapshot = snapshot, form = null, message = if (form.isEdit) UiMessage(R.string.client_saved) else null)
+                    it.copy(snapshot = snapshot, form = null, message = when {
+                        !confirmed -> UiMessage(error = AppError.ClientBindingsMismatch)
+                        form.isEdit -> UiMessage(R.string.client_saved)
+                        else -> null
+                    })
                 }
-                if (!form.isEdit) {
-                    snapshot.clients.firstOrNull { it.email.equals(draft.email, ignoreCase = true) }?.let(::openSubscription)
-                }
+                if (!form.isEdit && confirmed) openSubscription(saved)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val error = e.asAppError()
+                if (error is AppError.ClientBinding) {
+                    // A rename or some of the requested bindings may already be committed.
+                    editForm { copy(originalEmail = draft.email, busy = false, error = error) }
+                    refresh()
+                    return@launch
+                }
                 editForm {
                     if (error is AppError.Validation) copy(busy = false, fieldError = error.field) else copy(busy = false, error = error)
                 }
@@ -235,6 +304,9 @@ class ClientsViewModel @Inject constructor(
             _state.update { if (it.subscription?.client?.email == client.email) it.copy(subscription = sheet) else it }
         }
     }
+
+    suspend fun selfStealJson(inboundId: Int, email: String, finalMask: Boolean): String =
+        repository.selfStealJson(serverId, inboundId, email, finalMask)
 
     fun closeSubscription() = _state.update { it.copy(subscription = null) }
 

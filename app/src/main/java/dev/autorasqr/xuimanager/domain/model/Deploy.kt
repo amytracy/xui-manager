@@ -40,6 +40,8 @@ data class DeployOptions(
     val sitePage: ByteArray? = null,
     /** Hand the RoscomVPN routing profile to Happ/INCY so RU/BY traffic goes direct (3x-ui v3). */
     val clientRouting: Boolean = true,
+    val pinnedTls: Boolean = false,
+    val selfStealProfile: SelfStealProfile = SelfStealProfile.VISION,
 )
 
 const val DEFAULT_FINGERPRINT = "chrome"

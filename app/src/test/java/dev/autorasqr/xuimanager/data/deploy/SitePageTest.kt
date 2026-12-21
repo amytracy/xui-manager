@@ -5,6 +5,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SitePageTest {
+    @Test
+    fun typedHtmlPreservesUnicodeAndWhitespace() {
+        val html = "  <!DOCTYPE html>\r\n<html>Привет 🌍</html>\n"
+        org.junit.Assert.assertArrayEquals(html.toByteArray(), SitePage.fromText(html))
+        org.junit.Assert.assertNull(SitePage.fromText("<html>\uD800"))
+        org.junit.Assert.assertNull(SitePage.fromText("plain text"))
+        org.junit.Assert.assertNull(SitePage.fromText(""))
+    }
+
+    @Test
+    fun typedHtmlLimitCountsUtf8Bytes() {
+        val html = "<html>" + "я".repeat((SitePage.MAX_BYTES - 6) / 2)
+        org.junit.Assert.assertEquals(SitePage.MAX_BYTES, SitePage.fromText(html)?.size)
+        org.junit.Assert.assertNull(SitePage.fromText(html + "a"))
+    }
+
 
     @Test
     fun `a self-contained HTML page is accepted`() {

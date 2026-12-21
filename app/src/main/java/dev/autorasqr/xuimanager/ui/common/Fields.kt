@@ -1,5 +1,6 @@
 package dev.autorasqr.xuimanager.ui.common
 
+import dev.autorasqr.xuimanager.domain.model.SelfStealProfile
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenuItem
@@ -107,6 +108,32 @@ fun FingerprintField(value: String, onSelect: (String) -> Unit) {
     )
     Text(
         stringResource(R.string.field_fingerprint_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+fun SelfStealField(selected: SelfStealProfile, onSelect: (SelfStealProfile) -> Unit) {
+    SelectField(
+        label = stringResource(R.string.selfsteal_profile),
+        selected = selected,
+        options = SelfStealProfile.entries,
+        text = { profile ->
+            when (profile) {
+                SelfStealProfile.VISION -> "RAW · Vision"
+                SelfStealProfile.RAW_MUX -> "RAW · Mux + Fragment"
+                SelfStealProfile.RAW_MUX_KEEP -> "RAW · Mux + Fragment + KeepAlive"
+                SelfStealProfile.XHTTP -> "XHTTP · packet-up"
+                SelfStealProfile.XHTTP_FRAGMENT -> "XHTTP · Fragment"
+                SelfStealProfile.XHTTP_XMUX_2 -> "XHTTP · XMUX ×2"
+                SelfStealProfile.XHTTP_XMUX_1 -> "XHTTP · XMUX ×1 + Fragment"
+            }
+        },
+        onSelect = onSelect,
+    )
+    Text(
+        stringResource(R.string.selfsteal_profile_hint),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

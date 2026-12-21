@@ -1,7 +1,8 @@
 package dev.autorasqr.xuimanager.ui.inbounds
 
-import android.content.ContentResolver
-import android.net.Uri
+import dev.autorasqr.xuimanager.domain.model.TlsHost
+import dev.autorasqr.xuimanager.domain.model.SelfStealHost
+import dev.autorasqr.xuimanager.domain.model.SelfStealProfile
 import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -22,7 +23,6 @@ import dev.autorasqr.xuimanager.domain.model.ValidationField
 import dev.autorasqr.xuimanager.domain.repository.InboundRepository
 import dev.autorasqr.xuimanager.ui.common.SitePageChoice
 import dev.autorasqr.xuimanager.ui.common.asAppError
-import dev.autorasqr.xuimanager.ui.common.readSitePage
 import dev.autorasqr.xuimanager.ui.navigation.InboundsRoute
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,10 +47,13 @@ data class RealityForm(
 )
 
 data class SelfStealForm(
+    val hosts: List<SelfStealHost>,
+    val host: SelfStealHost,
     /** Reality inbounds on port 443 that can be moved onto the decoy site, keeping their clients. */
     val candidates: List<InboundItem>,
     /** Null creates a new inbound. */
     val convertId: Int?,
+    val selfStealProfile: SelfStealProfile = SelfStealProfile.VISION,
     val fingerprint: String = DEFAULT_FINGERPRINT,
     val sitePage: SitePageChoice = SitePageChoice(),
 )
@@ -67,6 +70,8 @@ data class InboundsUiState(
     val addMenu: Boolean = false,
     val realityForm: RealityForm? = null,
     val selfStealForm: SelfStealForm? = null,
+    val tlsHost: TlsHost? = null,
+    val tlsPort: String = "5432",
     /** "Change page" dialog for an installed decoy site, and whose site it is. */
     val sitePageForm: SitePageChoice? = null,
     val sitePageTarget: SitePageTarget? = null,
@@ -200,30 +205,51 @@ class InboundsViewModel @Inject constructor(
 
     // --- self-steal ---
 
+    fun openTls() = _state.update {
+        it.copy(addMenu = false, tlsHost = it.snapshot?.tlsHosts?.firstOrNull(), tlsPort = "5432")
+    }
+    fun selectTlsHost(host: TlsHost?) = _state.update { it.copy(tlsHost = host) }
+    fun onTlsPort(value: String) = _state.update { it.copy(tlsPort = value.filter(Char::isDigit).take(5)) }
+    fun startTls() {
+        val state = _state.value
+        val host = state.tlsHost ?: return
+        val port = state.tlsPort.toIntOrNull()?.takeIf { it in 1..65535 } ?: return
+        selectTlsHost(null)
+        repository.installTls(serverId, host, port)
+    }
+
     fun openSelfSteal() {
-        if (_state.value.snapshot?.domain == null) return
-        val items = _state.value.snapshot?.items.orEmpty()
-        val candidates = items.filter { it.quickEditable && it.port == 443 && !it.selfSteal && it.nodeId == null }
-        _state.update { it.copy(addMenu = false, selfStealForm = SelfStealForm(candidates, candidates.firstOrNull()?.id)) }
+        val snapshot = _state.value.snapshot ?: return
+        val hosts = snapshot.selfStealHosts
+        val first = hosts.firstOrNull() ?: return
+        val candidates = snapshot.items.filter { it.quickEditable && it.port == 443 && !it.selfSteal && it.nodeId == null }
+        val form = SelfStealForm(hosts, first, candidates, candidates.firstOrNull()?.id)
+        _state.update { it.copy(addMenu = false, selfStealForm = form) }
+    }
+
+    fun onSelfStealHost(host: SelfStealHost) = _state.update { state ->
+        val form = state.selfStealForm ?: return@update state
+        if (form.host == host) state else state.copy(
+            selfStealForm = form.copy(host = host, convertId = null, sitePage = SitePageChoice()),
+        )
     }
 
     fun closeSelfSteal() = _state.update { it.copy(selfStealForm = null) }
     fun onConvert(id: Int?) = _state.update { it.copy(selfStealForm = it.selfStealForm?.copy(convertId = id)) }
+    fun onSelfStealProfile(value: SelfStealProfile) = _state.update {
+        it.copy(selfStealForm = it.selfStealForm?.copy(selfStealProfile = value, fingerprint = "firefox"))
+    }
     fun onSelfStealFingerprint(value: String) = _state.update { it.copy(selfStealForm = it.selfStealForm?.copy(fingerprint = value)) }
 
-    fun onSelfStealPage(resolver: ContentResolver, uri: Uri) {
-        viewModelScope.launch {
-            val page = readSitePage(resolver, uri)
-            _state.update { it.copy(selfStealForm = it.selfStealForm?.copy(sitePage = page)) }
-        }
+    fun onSelfStealPage(page: SitePageChoice) = _state.update {
+        it.copy(selfStealForm = it.selfStealForm?.copy(sitePage = page))
     }
-
-    fun resetSelfStealPage() = _state.update { it.copy(selfStealForm = it.selfStealForm?.copy(sitePage = SitePageChoice())) }
 
     fun startSelfSteal() {
         val form = _state.value.selfStealForm ?: return
+        if (form.sitePage.invalid) return
         _state.update { it.copy(selfStealForm = null) }
-        repository.installSelfSteal(serverId, form.convertId, form.fingerprint, form.sitePage.bytes)
+        repository.installSelfSteal(serverId, form.host, form.convertId, form.fingerprint, form.sitePage.bytes, form.selfStealProfile)
     }
 
     // --- decoy page of an installed site ---
@@ -240,14 +266,9 @@ class InboundsViewModel @Inject constructor(
 
     fun closeSitePage() = _state.update { it.copy(sitePageForm = null, sitePageTarget = null) }
 
-    fun onSitePage(resolver: ContentResolver, uri: Uri) {
-        viewModelScope.launch {
-            val page = readSitePage(resolver, uri)
-            _state.update { if (it.sitePageForm == null) it else it.copy(sitePageForm = page) }
-        }
+    fun onSitePage(page: SitePageChoice) = _state.update {
+        if (it.sitePageForm == null) it else it.copy(sitePageForm = page)
     }
-
-    fun resetSitePage() = _state.update { if (it.sitePageForm == null) it else it.copy(sitePageForm = SitePageChoice()) }
 
     /** Uploads the chosen page; with none chosen the site gets a fresh random template. */
     fun applySitePage() {

@@ -1,5 +1,6 @@
 package dev.autorasqr.xuimanager.ui.deploy
 
+import dev.autorasqr.xuimanager.ui.common.SelfStealField
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -208,46 +209,61 @@ private fun SetupContent(
 
         when (state.mode) {
             DeployMode.ONE_CLICK -> {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.deploy_one_click_title), style = MaterialTheme.typography.titleMedium)
-                        Text(stringResource(R.string.deploy_one_click_text, DeployConfig.XUI_VERSION), style = MaterialTheme.typography.bodyMedium)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    listOf(false, true).forEachIndexed { index, tls ->
+                        SegmentedButton(
+                            selected = state.pinnedTls == tls, onClick = { viewModel.onPinnedTls(tls) },
+                            shape = SegmentedButtonDefaults.itemShape(index, 2),
+                        ) { Text(if (tls) "TLS · 5432" else "REALITY") }
                     }
                 }
-                val domain = state.server?.domain
-                if (domain != null) {
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        listOf(true, false).forEachIndexed { index, selfSteal ->
-                            SegmentedButton(
-                                selected = state.selfSteal == selfSteal,
-                                onClick = { viewModel.onSelfSteal(selfSteal) },
-                                shape = SegmentedButtonDefaults.itemShape(index, 2),
-                            ) {
-                                Text(stringResource(if (selfSteal) R.string.deploy_disguise_own else R.string.deploy_disguise_other))
-                            }
+                if (state.pinnedTls) {
+                    Text(stringResource(R.string.pinned_tls), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.pinned_deploy, DeployConfig.XUI_VERSION))
+                    Text(stringResource(R.string.pinned_hint), style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(R.string.deploy_one_click_title), style = MaterialTheme.typography.titleMedium)
+                            Text(stringResource(R.string.deploy_one_click_text, DeployConfig.XUI_VERSION), style = MaterialTheme.typography.bodyMedium)
                         }
                     }
-                    Text(
-                        if (state.selfSteal) stringResource(R.string.deploy_disguise_own_text, domain)
-                        else stringResource(R.string.deploy_disguise_other_text),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (state.selfSteal) {
-                        SitePageField(state.sitePage, onPick = viewModel::onSitePage, onReset = viewModel::resetSitePage)
+                    val domain = state.server?.domain
+                    if (domain != null) {
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                            listOf(true, false).forEachIndexed { index, selfSteal ->
+                                SegmentedButton(
+                                    selected = state.selfSteal == selfSteal,
+                                    onClick = { viewModel.onSelfSteal(selfSteal) },
+                                    shape = SegmentedButtonDefaults.itemShape(index, 2),
+                                ) {
+                                    Text(stringResource(if (selfSteal) R.string.deploy_disguise_own else R.string.deploy_disguise_other))
+                                }
+                            }
+                        }
+                        Text(
+                            if (state.selfSteal) stringResource(R.string.deploy_disguise_own_text, domain)
+                            else stringResource(R.string.deploy_disguise_other_text),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (state.selfSteal) {
+                            SelfStealField(state.selfStealProfile, viewModel::onSelfStealProfile)
+                            SitePageField(state.sitePage, onChange = viewModel::onSitePage)
+                        }
                     }
+                    if (domain == null || !state.selfSteal) {
+                        val autoLabel = stringResource(R.string.deploy_sni_auto)
+                        SelectField(
+                            label = stringResource(R.string.deploy_sni_label),
+                            selected = state.sni,
+                            options = listOf<String?>(null) + SniPresets.targets,
+                            text = { it ?: autoLabel },
+                            onSelect = viewModel::onSni,
+                        )
+                    }
+                    FingerprintField(state.fingerprint, viewModel::onFingerprint)
                 }
-                if (domain == null || !state.selfSteal) {
-                    val autoLabel = stringResource(R.string.deploy_sni_auto)
-                    SelectField(
-                        label = stringResource(R.string.deploy_sni_label),
-                        selected = state.sni,
-                        options = listOf<String?>(null) + SniPresets.targets,
-                        text = { it ?: autoLabel },
-                        onSelect = viewModel::onSni,
-                    )
-                }
-                FingerprintField(state.fingerprint, viewModel::onFingerprint)
             }
             DeployMode.MANUAL -> ManualForm(state.manual, state.fingerprint, viewModel)
         }
@@ -279,7 +295,9 @@ private fun SetupContent(
         }
         state.error?.let { Text(it.message(), color = MaterialTheme.colorScheme.error) }
 
-        Button(onClick = onStart, enabled = !state.prechecking && state.server != null, modifier = Modifier.fillMaxWidth()) {
+        val invalidPage = state.mode == DeployMode.ONE_CLICK && !state.pinnedTls && state.selfSteal &&
+            state.server?.domain != null && state.sitePage.invalid
+        Button(onClick = onStart, enabled = !invalidPage && !state.prechecking && state.server != null, modifier = Modifier.fillMaxWidth()) {
             if (state.prechecking) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))

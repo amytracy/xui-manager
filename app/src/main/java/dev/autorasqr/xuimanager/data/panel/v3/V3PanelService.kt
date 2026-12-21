@@ -42,6 +42,9 @@ interface V3PanelService {
     @POST("panel/api/clients/{email}/detach")
     suspend fun detach(@Path("email") email: String, @Body body: JsonObject): ResponseBody
 
+    @POST("panel/api/clients/bulkAttach")
+    suspend fun bulkAttach(@Body body: JsonObject): ResponseBody
+
     @POST("panel/api/clients/bulkEnable")
     suspend fun bulkEnable(@Body body: JsonObject): ResponseBody
 

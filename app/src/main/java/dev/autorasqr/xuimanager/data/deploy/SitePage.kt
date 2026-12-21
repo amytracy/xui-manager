@@ -8,6 +8,16 @@ import java.nio.charset.CodingErrorAction
 object SitePage {
     const val MAX_BYTES = 1 shl 20
 
+    /** Preserve whitespace and reject incomplete Unicode rather than silently replacing it. */
+    fun fromText(text: String): ByteArray? {
+        if (text.length > MAX_BYTES) return null
+        return try {
+            text.encodeToByteArray(throwOnInvalidSequence = true).takeIf(::validate)
+        } catch (_: CharacterCodingException) {
+            null
+        }
+    }
+
     /** Accepts non-empty UTF-8 text of at most [MAX_BYTES] that looks like an HTML page. */
     fun validate(bytes: ByteArray): Boolean {
         if (bytes.isEmpty() || bytes.size > MAX_BYTES) return false

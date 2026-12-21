@@ -1,5 +1,7 @@
 package dev.autorasqr.xuimanager.ui.inbounds
 
+import dev.autorasqr.xuimanager.ui.common.SelectField
+import dev.autorasqr.xuimanager.ui.common.SelfStealField
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.background
@@ -214,9 +216,10 @@ fun InboundsScreen(
 
     if (state.addMenu) {
         AddInboundDialog(
-            hasDomain = state.snapshot?.domain != null,
+            hasDomain = !state.snapshot?.selfStealHosts.isNullOrEmpty(),
             selfStealRunning = viewModel.selfStealRunning,
             onSelfSteal = viewModel::openSelfSteal,
+            onTls = if (state.snapshot?.tlsHosts.isNullOrEmpty()) null else viewModel::openTls,
             onAdvanced = { viewModel.closeAddMenu(); onEditor(null) },
             onDismiss = viewModel::closeAddMenu,
         )
@@ -224,8 +227,43 @@ fun InboundsScreen(
     state.realityForm?.let { form ->
         RealityFormDialog(form, canCheck = state.snapshot?.canCheckSni == true, viewModel = viewModel)
     }
+    state.tlsHost?.let { host ->
+        val valid = (state.tlsPort.toIntOrNull() ?: 0) in 1..65535
+        AlertDialog(
+            onDismissRequest = { viewModel.selectTlsHost(null) },
+            title = { Text(stringResource(R.string.pinned_tls)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SelectField(
+                        label = stringResource(R.string.selfsteal_host),
+                        selected = host,
+                        options = state.snapshot?.tlsHosts.orEmpty(),
+                        text = {
+                            val label = if (it.nodeId == null) stringResource(R.string.selfsteal_main)
+                                else stringResource(R.string.inbound_badge_node, it.name)
+                            "$label · ${it.address}"
+                        },
+                        onSelect = viewModel::selectTlsHost,
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = state.tlsPort, onValueChange = viewModel::onTlsPort,
+                        label = { Text(stringResource(R.string.field_inbound_port)) },
+                        singleLine = true, isError = !valid,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                        ),
+                    )
+                    Text(stringResource(R.string.pinned_hint), style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+            confirmButton = {
+                Button(enabled = valid, onClick = viewModel::startTls) { Text(stringResource(R.string.selfsteal_start)) }
+            },
+            dismissButton = { TextButton(onClick = { viewModel.selectTlsHost(null) }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     state.selfStealForm?.let { form ->
-        SelfStealDialog(form, domain = state.snapshot?.domain.orEmpty(), viewModel = viewModel)
+        SelfStealDialog(form, viewModel)
     }
     state.sitePageForm?.let { page ->
         SitePageDialog(page, domain = state.sitePageTarget?.domain.orEmpty(), viewModel = viewModel)
@@ -340,6 +378,7 @@ private fun AddInboundDialog(
     hasDomain: Boolean,
     selfStealRunning: Boolean,
     onSelfSteal: () -> Unit,
+    onTls: (() -> Unit)?,
     onAdvanced: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -347,7 +386,7 @@ private fun AddInboundDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.inbound_add)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AddOption(
                     stringResource(R.string.inbound_option_selfsteal),
                     stringResource(
@@ -359,6 +398,12 @@ private fun AddInboundDialog(
                     ),
                     hasDomain && !selfStealRunning,
                     onSelfSteal,
+                )
+                AddOption(
+                    stringResource(R.string.pinned_tls),
+                    stringResource(if (onTls == null) R.string.pinned_unavailable else R.string.pinned_summary),
+                    onTls != null && !selfStealRunning,
+                    onTls ?: {},
                 )
                 AddOption(stringResource(R.string.inbound_option_advanced), stringResource(R.string.inbound_option_advanced_text), true, onAdvanced)
             }
@@ -430,14 +475,26 @@ private fun RealityFormDialog(form: RealityForm, canCheck: Boolean, viewModel: I
 }
 
 @Composable
-private fun SelfStealDialog(form: SelfStealForm, domain: String, viewModel: InboundsViewModel) {
+private fun SelfStealDialog(form: SelfStealForm, viewModel: InboundsViewModel) {
     AlertDialog(
         onDismissRequest = viewModel::closeSelfSteal,
         title = { Text(stringResource(R.string.selfsteal_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.selfsteal_text, domain), style = MaterialTheme.typography.bodyMedium)
-                if (form.candidates.isNotEmpty()) {
+                SelectField(
+                    label = stringResource(R.string.selfsteal_host),
+                    selected = form.host,
+                    options = form.hosts,
+                    text = { host ->
+                        val label = host.nodeId?.let { stringResource(R.string.inbound_badge_node, host.name) }
+                            ?: stringResource(R.string.selfsteal_main)
+                        "$label · ${host.domain}"
+                    },
+                    onSelect = viewModel::onSelfStealHost,
+                )
+                Text(stringResource(R.string.selfsteal_node_hint), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.selfsteal_text, form.host.domain), style = MaterialTheme.typography.bodyMedium)
+                if (form.host.nodeId == null && form.candidates.isNotEmpty()) {
                     Text(stringResource(R.string.selfsteal_where), style = MaterialTheme.typography.titleSmall)
                     form.candidates.forEach { candidate ->
                         ChoiceRow(
@@ -452,11 +509,12 @@ private fun SelfStealDialog(form: SelfStealForm, domain: String, viewModel: Inbo
                         onClick = { viewModel.onConvert(null) },
                     )
                 }
+                if (form.convertId == null) SelfStealField(form.selfStealProfile, viewModel::onSelfStealProfile)
                 FingerprintField(form.fingerprint, viewModel::onSelfStealFingerprint)
-                SitePageField(form.sitePage, onPick = viewModel::onSelfStealPage, onReset = viewModel::resetSelfStealPage)
+                SitePageField(form.sitePage, onChange = viewModel::onSelfStealPage)
             }
         },
-        confirmButton = { Button(onClick = viewModel::startSelfSteal) { Text(stringResource(R.string.selfsteal_start)) } },
+        confirmButton = { Button(onClick = viewModel::startSelfSteal, enabled = !form.sitePage.invalid) { Text(stringResource(R.string.selfsteal_start)) } },
         dismissButton = { TextButton(onClick = viewModel::closeSelfSteal) { Text(stringResource(R.string.cancel)) } },
     )
 }
@@ -469,7 +527,7 @@ private fun SitePageDialog(page: SitePageChoice, domain: String, viewModel: Inbo
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.site_page_change_text, domain), style = MaterialTheme.typography.bodyMedium)
-                SitePageField(page, onPick = viewModel::onSitePage, onReset = viewModel::resetSitePage)
+                SitePageField(page, onChange = viewModel::onSitePage)
             }
         },
         confirmButton = {
@@ -522,16 +580,19 @@ private fun SelfStealProgressCard(progress: SelfStealProgress, onDismiss: () -> 
                     stringResource(
                         when (progress.state) {
                             DeployState.RUNNING -> when (progress.action) {
+                                SelfStealAction.TLS -> R.string.pinned_progress
                                 SelfStealAction.INSTALL -> R.string.selfsteal_progress_install
                                 SelfStealAction.PAGE -> R.string.selfsteal_progress_page
                                 SelfStealAction.REMOVE -> R.string.selfsteal_progress_remove
                             }
                             DeployState.SUCCEEDED -> when (progress.action) {
+                                SelfStealAction.TLS -> R.string.pinned_done
                                 SelfStealAction.INSTALL -> R.string.selfsteal_done_install
                                 SelfStealAction.PAGE -> R.string.selfsteal_done_page
                                 SelfStealAction.REMOVE -> R.string.selfsteal_done_remove
                             }
                             DeployState.FAILED -> when (progress.action) {
+                                SelfStealAction.TLS -> R.string.pinned_failed
                                 SelfStealAction.PAGE -> R.string.selfsteal_failed_page
                                 else -> R.string.selfsteal_failed
                             }

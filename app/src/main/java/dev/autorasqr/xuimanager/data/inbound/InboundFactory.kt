@@ -87,6 +87,7 @@ class InboundFactory @Inject constructor(private val random: RandomTokens) {
             },
             shadowsocksPassword = if (request.protocol == InboundProtocol.SHADOWSOCKS) random.base64Key(32) else null,
             nodeId = request.nodeId,
+            packetUp = request.selfSteal != null && request.transport == InboundTransport.XHTTP,
         )
         log("Creating ${spec.protocol} over ${spec.transport} inbound on port ${spec.port}" + (spec.nodeId?.let { " on node #$it" } ?: "") + (reality?.let { ", target ${it.target}, SNI ${it.serverName}" } ?: ""))
         return CreatedInbound(api.addInbound(spec), reality?.serverName, verified)

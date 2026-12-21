@@ -62,6 +62,10 @@ class ValidatorsTest {
     fun clients() {
         val client = ClientDraft("phone-anna", 0, 0, "abcd1234efgh5678", inboundIds = listOf(1))
         assertNull(ClientDraftValidator.validate(client, listOf("other")))
+        val legacy = client.copy(email = "телефон", subId = "abc")
+        assertNull(ClientDraftValidator.validate(legacy, emptyList(), legacy.email, legacy.subId))
+        assertEquals(ValidationField.SUB_ID, ClientDraftValidator.validate(legacy, emptyList(), legacy.email, "original"))
+        assertEquals(ValidationField.EMAIL, ClientDraftValidator.validate(legacy.copy(email = "../"), emptyList(), "../", "abc"))
         assertEquals(ValidationField.EMAIL_TAKEN, ClientDraftValidator.validate(client, listOf("Phone-Anna")))
         assertEquals(ValidationField.EMAIL, ClientDraftValidator.validate(client.copy(email = "has space"), emptyList()))
         assertEquals(ValidationField.SUB_ID, ClientDraftValidator.validate(client.copy(subId = "a/b"), emptyList()))

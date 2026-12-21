@@ -1,6 +1,11 @@
 package dev.autorasqr.xuimanager.data.repository
 
-import dev.autorasqr.xuimanager.data.deploy.DeployConfig
+import dev.autorasqr.xuimanager.data.panel.PanelClient
+import dev.autorasqr.xuimanager.domain.model.BulkAttachment
+import dev.autorasqr.xuimanager.data.panel.InboundJson
+import dev.autorasqr.xuimanager.data.db.ServerDao
+import dev.autorasqr.xuimanager.data.inbound.PinnedTls
+import dev.autorasqr.xuimanager.data.inbound.SelfStealJson
 import dev.autorasqr.xuimanager.data.error.ioMapped
 import dev.autorasqr.xuimanager.data.panel.ClientChanges
 import dev.autorasqr.xuimanager.data.panel.NewClient
@@ -25,6 +30,7 @@ import javax.inject.Singleton
 @Singleton
 class ClientRepositoryImpl @Inject constructor(
     private val panels: PanelApiProvider,
+    private val serverDao: ServerDao,
 ) : ClientRepository {
 
     override suspend fun load(serverId: Long): ClientsSnapshot = ioMapped {
@@ -44,25 +50,25 @@ class ClientRepositoryImpl @Inject constructor(
             val onlineEmails = online.await()
             ClientsSnapshot(
                 clients = clients.await()
-                    .map { client ->
-                        Client(
-                            email = client.email,
-                            enabled = client.enabled,
-                            subId = client.subId,
-                            totalBytes = client.totalBytes,
-                            expiryTime = client.expiryTime,
-                            up = client.up,
-                            down = client.down,
-                            online = client.email in onlineEmails,
-                            inboundIds = client.inboundIds,
-                            comment = client.comment,
-                        )
-                    }
+                    .map { it.toClient(it.email in onlineEmails) }
                     .sortedBy { it.email.lowercase() },
                 inbounds = inbounds.await().filter(::canHoldClients).map(::summary),
                 multiInbound = api.capabilities.multiInboundClients,
                 defaultInboundId = server.panel?.defaultInboundId,
             )
+        }
+    }
+
+    override suspend fun attachAll(serverId: Long, plan: BulkAttachment) = ioMapped {
+        if (plan.additions == 0) return@ioMapped
+        val (_, api) = panels.forServer(serverId)
+        if (!api.capabilities.multiInboundClients) throw AppException(AppError.Validation(ValidationField.INBOUNDS))
+        val available = api.listInbounds().filter(::canHoldClients).map { it.id }.toSet()
+        if (!available.containsAll(plan.selected)) throw AppException(AppError.NoInbound)
+        val current = api.listClients().map { it.toClient(false) }
+        val groups = plan.missing(current).entries.groupBy({ it.value }, { it.key })
+        for ((ids, emails) in groups) {
+            for (batch in emails.chunked(100)) api.bulkAttach(batch, ids)
         }
     }
 
@@ -77,7 +83,7 @@ class ClientRepositoryImpl @Inject constructor(
                 subId = draft.subId,
                 totalBytes = draft.totalBytes,
                 expiryTime = draft.expiryTime,
-                flow = if (inbounds.any { it.supportsVision }) DeployConfig.VISION_FLOW else "",
+                flow = SelfStealJson.flow(inbounds),
                 inboundIds = inbounds.map { it.id },
                 enabled = draft.enabled,
             ),
@@ -86,9 +92,11 @@ class ClientRepositoryImpl @Inject constructor(
 
     override suspend fun updateClient(serverId: Long, originalEmail: String, draft: ClientDraft) = ioMapped {
         val (_, api) = panels.forServer(serverId)
-        val others = api.listClients().map { it.email }.filterNot { it.equals(originalEmail, ignoreCase = true) }
+        val clients = api.listClients()
+        val previous = clients.firstOrNull { it.email == originalEmail }
+        val others = clients.map { it.email }.filterNot { it.equals(originalEmail, ignoreCase = true) }
         val inbounds = resolveInbounds(api, draft.inboundIds)
-        ClientDraftValidator.validate(draft, others)?.let { throw AppException(AppError.Validation(it)) }
+        ClientDraftValidator.validate(draft, others, previous?.email, previous?.subId)?.let { throw AppException(AppError.Validation(it)) }
         api.updateClient(
             originalEmail,
             ClientChanges(
@@ -97,6 +105,7 @@ class ClientRepositoryImpl @Inject constructor(
                 totalBytes = draft.totalBytes,
                 expiryTime = draft.expiryTime,
                 enabled = draft.enabled,
+                flowOverride = SelfStealJson.flowOverride(inbounds),
                 inboundIds = inbounds.map { it.id },
             ),
         )
@@ -112,6 +121,24 @@ class ClientRepositoryImpl @Inject constructor(
 
     override suspend fun resetTraffic(serverId: Long, email: String) = ioMapped {
         panels.forServer(serverId).second.resetClientTraffic(email)
+    }
+
+    override suspend fun selfStealJson(serverId: Long, inboundId: Int, email: String, finalMask: Boolean): String = ioMapped {
+        val (_, api) = panels.forServer(serverId)
+        require(api.listClients().any { it.email == email && inboundId in it.inboundIds })
+        val raw = api.getInbound(inboundId)
+        val ib = requireNotNull(InboundJson.summary(kotlinx.serialization.json.Json, raw))
+        val client = api.vlessClient(email)
+        if (PinnedTls.matches(ib.remark)) {
+            val hostId = ib.nodeId?.let { nodeId ->
+                serverDao.nodesOf(serverId).single { it.nodeId == nodeId && it.panel != null }.id
+            } ?: serverId
+            val (host, local) = panels.forServer(hostId)
+            if (ib.nodeId != null) require(api.listNodes().any {
+                it.id == ib.nodeId && !it.transitive && it.address.equals(host.panelHost, true) && it.port == host.panel?.port
+            })
+            SelfStealJson.build(raw, email, client, tlsHost = host.host, tls = PinnedTls.fromPanel(local))
+        } else SelfStealJson.build(raw, email, client, finalMask)
     }
 
     override suspend fun subscriptionUrl(serverId: Long, subId: String): String = ioMapped {
@@ -142,3 +169,8 @@ class ClientRepositoryImpl @Inject constructor(
         security = inbound.security,
     )
 }
+
+private fun PanelClient.toClient(online: Boolean) = Client(
+    email = email, enabled = enabled, subId = subId, totalBytes = totalBytes,
+    expiryTime = expiryTime, up = up, down = down, online = online, inboundIds = inboundIds, comment = comment,
+)
