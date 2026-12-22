@@ -1,0 +1,16 @@
+<resources>
+    <string name="mac_title">Перенести на ПК</string>
+    <string name="mac_hint">По QR-кодам без сети или через общий Wi-Fi</string>
+    <string name="mac_choose">Выберите панели для передачи на ПК вместе с их логинами и паролями.</string>
+    <string name="mac_wifi">Сканировать QR с ПК по Wi-Fi</string>
+    <string name="mac_warning">Без сети покажите экран камере компьютера. Любой, кто запишет все QR-коды, получит доступ к выбранным панелям.</string>
+    <string name="mac_show">Показать QR без сети</string>
+    <string name="mac_scan">Подключитесь к общей сети Wi-Fi. На ПК выберите «Показать QR для Wi-Fi».</string>
+    <string name="mac_invalid">Это не код подключения к ПК. Повторите сканирование.</string>
+    <string name="mac_check">Адрес %1$s. Сверьте код %2$s с кодом на экране ПК перед отправкой.</string>
+    <string name="mac_send">Код совпадает, отправить</string>
+    <string name="mac_wait">Подтвердите сохранение на ПК.</string>
+    <string name="mac_failed">Нет подтверждения от ПК. Проверьте список на ПК и общую сеть Wi-Fi. Можно показать QR без сети.</string>
+    <string name="mac_success">Панели сохранены на ПК.</string>
+    <string name="mac_hide">Скрыть QR</string>
+</resources>

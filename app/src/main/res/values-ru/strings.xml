@@ -655,4 +655,7 @@
     <string name="site_html_hint">Введите или вставьте HTML целиком. До 1 МБ в UTF-8. Страница отправится после подтверждения в основной форме.</string>
     <string name="site_html_invalid">Добавьте тег &lt;html&gt; или &lt;!DOCTYPE html&gt; и проверьте текст страницы.</string>
     <string name="site_html_size">Текст превышает 1 МБ в UTF-8. Уменьшите размер страницы.</string>
+    <string name="panel_external_browser">Открыть в браузере</string>
+    <string name="panel_browser_missing">Браузер не найден</string>
+    <string name="panel_credentials_unavailable">Не удалось получить данные входа</string>
 </resources>

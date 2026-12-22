@@ -7,6 +7,7 @@ import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.autorasqr.xuimanager.domain.model.AppError
 import dev.autorasqr.xuimanager.domain.model.PanelWebSession
+import dev.autorasqr.xuimanager.domain.repository.ServerRepository
 import dev.autorasqr.xuimanager.domain.repository.PanelWebRepository
 import dev.autorasqr.xuimanager.ui.common.asAppError
 import dev.autorasqr.xuimanager.ui.navigation.PanelRoute
@@ -27,11 +28,16 @@ sealed interface PanelUiState {
 class PanelViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val repository: PanelWebRepository,
+    private val servers: ServerRepository,
 ) : ViewModel() {
 
     private val route = savedStateHandle.toRoute<PanelRoute>()
     private val _state = MutableStateFlow<PanelUiState>(PanelUiState.Loading)
     val state: StateFlow<PanelUiState> = _state.asStateFlow()
+
+    // A remote-only node has no local credentials. Never show its master's password.
+    val hasLocalProfile get() = route.nodeId == 0
+    suspend fun credentials() = if (hasLocalProfile) servers.panelCredentials(route.serverId) else null
 
     init {
         load()

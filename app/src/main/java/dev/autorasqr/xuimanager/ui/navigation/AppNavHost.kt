@@ -26,6 +26,7 @@ import dev.autorasqr.xuimanager.ui.servers.ServerEditScreen
 import dev.autorasqr.xuimanager.ui.servers.ServerHomeScreen
 import dev.autorasqr.xuimanager.ui.subscription.SubscriptionScreen
 import dev.autorasqr.xuimanager.ui.servers.UninstallScreen
+import dev.autorasqr.xuimanager.ui.transfer.MacScreen
 import dev.autorasqr.xuimanager.ui.transfer.TransferExportScreen
 import dev.autorasqr.xuimanager.ui.transfer.TransferImportScreen
 import kotlinx.serialization.Serializable
@@ -96,6 +97,9 @@ data class MoreRoute(val serverId: Long)
 
 @Serializable
 object AppearanceRoute
+
+@Serializable
+object MacRoute
 
 /** Shows every server of the app as QR codes and a link for another phone. */
 @Serializable
@@ -195,6 +199,7 @@ fun AppNavHost(pendingLink: String? = null, onLinkHandled: () -> Unit = {}) {
                             onOpenPanel = { id -> nav.navigate(PanelRoute(id)) },
                             onServerSettings = { id -> nav.navigate(ServerEditRoute(id)) },
                             onAppearance = { nav.navigate(AppearanceRoute) },
+                            onMac = { nav.navigate(MacRoute) },
                             onTransferExport = { nav.navigate(TransferExportRoute) },
                             onTransferImport = { nav.navigate(TransferImportRoute()) },
                         )
@@ -208,6 +213,7 @@ fun AppNavHost(pendingLink: String? = null, onLinkHandled: () -> Unit = {}) {
         composable<AppearanceRoute> {
             AppearanceScreen(onBack = { nav.popBackStack() })
         }
+        composable<MacRoute> { MacScreen { nav.popBackStack() } }
         composable<TransferExportRoute> {
             TransferExportScreen(onBack = { nav.popBackStack() })
         }

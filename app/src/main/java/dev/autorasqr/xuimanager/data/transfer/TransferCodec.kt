@@ -55,9 +55,12 @@ object TransferCodec {
     private val b64 = Base64.getUrlEncoder().withoutPadding()
     private val unb64 = Base64.getUrlDecoder()
 
-    fun seal(bundle: TransferBundle, random: SecureRandom = SecureRandom()): SealedBundle {
+    fun seal(bundle: TransferBundle, random: SecureRandom = SecureRandom()): SealedBundle =
+        sealBytes(json.encodeToString(TransferBundle.serializer(), bundle).toByteArray(), random)
+
+    internal fun sealBytes(bytes: ByteArray, random: SecureRandom = SecureRandom()): SealedBundle {
         val key = ByteArray(32).also(random::nextBytes)
-        val plain = deflate(json.encodeToString(TransferBundle.serializer(), bundle).toByteArray())
+        val plain = deflate(bytes)
         return SealedBundle(key, encrypt(key, plain, random))
     }
 

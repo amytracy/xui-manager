@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
@@ -37,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,16 +52,22 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import dev.autorasqr.xuimanager.R
+import dev.autorasqr.xuimanager.domain.model.PanelLogin
 import dev.autorasqr.xuimanager.domain.model.PanelWebSession
 import dev.autorasqr.xuimanager.ui.common.AppTopBar
+import dev.autorasqr.xuimanager.ui.common.PanelBrowserButton
 import dev.autorasqr.xuimanager.ui.common.SecureScreen
 import dev.autorasqr.xuimanager.ui.common.appBarScrollBehavior
 import dev.autorasqr.xuimanager.ui.common.message
+import dev.autorasqr.xuimanager.ui.servers.PanelLoginCard
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,6 +84,32 @@ fun PanelScreen(
     var loading by remember { mutableStateOf(false) }
     var pageError by remember { mutableStateOf<String?>(null) }
     var certificateRejected by remember { mutableStateOf(false) }
+
+    var showLogin by remember { mutableStateOf(false) }
+    if (showLogin) {
+        Dialog(
+            onDismissRequest = { showLogin = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        ) {
+            var login by remember { mutableStateOf<PanelLogin?>(null) }
+            var loadingLogin by remember { mutableStateOf(true) }
+            LaunchedEffect(viewModel) {
+                login = runCatching { viewModel.credentials() }.getOrNull()
+                loadingLogin = false
+            }
+            Surface(shape = MaterialTheme.shapes.large) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
+                    val current = login
+                    when {
+                        loadingLogin -> CircularProgressIndicator()
+                        current != null -> PanelLoginCard(current)
+                        else -> Text(stringResource(R.string.panel_credentials_unavailable))
+                    }
+                    TextButton(onClick = { showLogin = false }) { Text(stringResource(R.string.close)) }
+                }
+            }
+        }
+    }
 
     BackHandler(enabled = canGoBack) { webView?.goBack() }
 
@@ -93,6 +128,11 @@ fun PanelScreen(
                     }
                 },
                 actions = {
+                    if (viewModel.hasLocalProfile) {
+                        TextButton(onClick = { showLogin = true }) { Text(stringResource(R.string.panel_login_title)) }
+                    } else {
+                        (state as? PanelUiState.Ready)?.session?.let { PanelBrowserButton(it.origin) }
+                    }
                     IconButton(onClick = {
                         pageError = null
                         if (webView != null && state is PanelUiState.Ready) webView?.reload() else viewModel.load()

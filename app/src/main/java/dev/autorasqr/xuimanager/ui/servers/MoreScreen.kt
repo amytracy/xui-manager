@@ -65,6 +65,7 @@ fun MoreScreen(
     onOpenPanel: (Long) -> Unit,
     onServerSettings: (Long) -> Unit,
     onAppearance: () -> Unit,
+    onMac: () -> Unit,
     onTransferExport: () -> Unit,
     onTransferImport: () -> Unit,
     viewModel: MoreViewModel = hiltViewModel(),
@@ -97,6 +98,7 @@ fun MoreScreen(
             )
             MenuGroup(
                 listOf(
+                    MenuEntry(stringResource(R.string.mac_title), stringResource(R.string.mac_hint), onMac),
                     MenuEntry(stringResource(R.string.more_transfer_export), stringResource(R.string.more_transfer_export_text), onTransferExport),
                     MenuEntry(stringResource(R.string.more_transfer_import), stringResource(R.string.more_transfer_import_text), onTransferImport),
                 ),

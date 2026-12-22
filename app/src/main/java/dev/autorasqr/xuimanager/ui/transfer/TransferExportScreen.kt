@@ -175,7 +175,7 @@ private fun ReadyContent(export: TransferExport) {
 }
 
 @Composable
-private fun QrContent(codes: List<String>) {
+internal fun QrContent(codes: List<String>, hint: Int = R.string.transfer_qr_hint) {
     FullBrightness()
     var index by rememberSaveable { mutableIntStateOf(0) }
     var playing by rememberSaveable { mutableStateOf(true) }
@@ -185,7 +185,7 @@ private fun QrContent(codes: List<String>) {
             index = (index + 1) % codes.size
         }
     }
-    Text(stringResource(R.string.transfer_qr_hint), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+    Text(stringResource(hint), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
     QrCode(codes[index.coerceIn(codes.indices)], size = 320.dp)
     if (codes.size > 1) {
         Row(verticalAlignment = Alignment.CenterVertically) {

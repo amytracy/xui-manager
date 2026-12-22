@@ -31,7 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,9 +56,10 @@ import dev.autorasqr.xuimanager.domain.model.Server
 import dev.autorasqr.xuimanager.domain.model.UpdateCheck
 import dev.autorasqr.xuimanager.ui.common.AppTopBar
 import dev.autorasqr.xuimanager.ui.common.Clipboard
-import dev.autorasqr.xuimanager.ui.common.JobLog
-import dev.autorasqr.xuimanager.ui.common.SecureScreen
 import dev.autorasqr.xuimanager.ui.common.Formatters
+import dev.autorasqr.xuimanager.ui.common.JobLog
+import dev.autorasqr.xuimanager.ui.common.PanelBrowserButton
+import dev.autorasqr.xuimanager.ui.common.SecureScreen
 import dev.autorasqr.xuimanager.ui.common.appBarScrollBehavior
 import dev.autorasqr.xuimanager.ui.common.message
 import dev.autorasqr.xuimanager.ui.theme.LocalStatusColors
@@ -562,14 +563,16 @@ private fun InfoRow(label: String, value: String) {
 
 /** Address, login and password for signing in to the panel in any browser. */
 @Composable
-private fun PanelLoginCard(login: PanelLogin) {
-    var revealed by rememberSaveable { mutableStateOf(false) }
+internal fun PanelLoginCard(login: PanelLogin) {
+    var revealed by remember(login) { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { revealed = false }
     // No screenshots or recents thumbnail while the password is on screen.
     if (revealed) SecureScreen()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(R.string.panel_login_title), style = MaterialTheme.typography.titleMedium)
             CopyRow(stringResource(R.string.panel_address), login.url, login.url)
+            PanelBrowserButton(login.url)
             CopyRow(stringResource(R.string.panel_username), login.username, login.username)
             val password = login.password
             if (password == null) {

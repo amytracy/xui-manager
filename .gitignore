@@ -10,3 +10,4 @@ captures/
 *.jks
 dist/
 releases/
+__pycache__/

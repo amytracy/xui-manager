@@ -1,0 +1,16 @@
+<resources>
+    <string name="mac_title">Transfer to PC</string>
+    <string name="mac_hint">Offline QR codes or shared Wi-Fi</string>
+    <string name="mac_choose">Select panels to share with your PC, including their usernames and passwords.</string>
+    <string name="mac_wifi">Scan QR code from PC over Wi-Fi</string>
+    <string name="mac_warning">Offline, show your screen to your computer camera. Anyone who records all QR codes can access the selected panels.</string>
+    <string name="mac_show">Show offline QR codes</string>
+    <string name="mac_scan">Join the same Wi-Fi and display the Wi-Fi QR on your PC.</string>
+    <string name="mac_invalid">Invalid PC pairing code. Scan again.</string>
+    <string name="mac_check">Address %1$s. Verify code %2$s on your PC before sending.</string>
+    <string name="mac_send">Codes match, send</string>
+    <string name="mac_wait">Confirm on your PC.</string>
+    <string name="mac_failed">No confirmation. Check the PC and shared Wi-Fi or show offline QR codes.</string>
+    <string name="mac_success">Panels saved on your PC.</string>
+    <string name="mac_hide">Hide QR codes</string>
+</resources>

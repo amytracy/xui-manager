@@ -659,4 +659,7 @@
     <string name="site_html_hint">Type or paste a complete HTML page. Up to 1 MB in UTF-8. Confirm in the main form to upload.</string>
     <string name="site_html_invalid">Include &lt;html&gt; or &lt;!DOCTYPE html&gt; and check the page text.</string>
     <string name="site_html_size">The UTF-8 page exceeds 1 MB. Reduce its size.</string>
+    <string name="panel_external_browser">Open in browser</string>
+    <string name="panel_browser_missing">No browser available</string>
+    <string name="panel_credentials_unavailable">Saved login details unavailable</string>
 </resources>
